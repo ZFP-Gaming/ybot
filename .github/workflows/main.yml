@@ -1,23 +1,54 @@
 name: Deployment Workflow
+
 on:
   push:
     branches: [master]
+
+permissions: {}
+
+concurrency:
+  group: production
+  cancel-in-progress: false
 
 jobs:
   deploy:
     name: Deploy
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SSH_PRIVATE_KEY: ${{ secrets.YBOT_DEPLOY_KEY }}
+      SSH_KNOWN_HOSTS: ${{ vars.YBOT_KNOWN_HOSTS }}
+      SSH_HOST: ${{ vars.YBOT_DEPLOY_HOST }}
+      SSH_PORT: ${{ vars.YBOT_DEPLOY_PORT }}
+      SSH_USER: root
     steps:
     - name: Deploy bot
-      uses: appleboy/ssh-action@v0.1.4
-      with:
-        host: 45.7.231.47
-        username: root
-        key: ${{ secrets.SSH_SECRET }}
-        port: 22222
-        script: |
-          cd ybot
-          git pull origin master
-          pip3 install -r requirements.txt
-          systemctl restart ybot
-          systemctl status ybot
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        if [ -z "${SSH_HOST}" ] || [ -z "${SSH_PORT}" ]; then
+          echo "ERROR: YBOT_DEPLOY_HOST/YBOT_DEPLOY_PORT no configurados" >&2
+          exit 1
+        fi
+
+        umask 077
+        key_file="$(mktemp)"
+        known_hosts_file="$(mktemp)"
+        trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+
+        printf '%s\n' "$SSH_PRIVATE_KEY" > "$key_file"
+        printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known_hosts_file"
+
+        ssh \
+          -i "$key_file" \
+          -o IdentitiesOnly=yes \
+          -o StrictHostKeyChecking=yes \
+          -o UserKnownHostsFile="$known_hosts_file" \
+          -o BatchMode=yes \
+          -o ForwardAgent=no \
+          -o PasswordAuthentication=no \
+          -p "$SSH_PORT" \
+          -T \
+          "$SSH_USER@$SSH_HOST" \
+          deploy "$GITHUB_SHA" < /dev/null

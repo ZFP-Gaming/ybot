@@ -15,3 +15,11 @@ docker compose up -d --build
 docker compose ps
 docker compose logs --tail=50 bot
 ```
+
+## Despliegue automático
+
+Cada push a `master` dispara `.github/workflows/main.yml`. El VPS obtiene el código desde GitHub, construye la imagen antes de reemplazar el contenedor y comprueba la conexión a Discord. Si hay varios pushes seguidos, omite las revisiones que ya no son la punta de `master`. El `.env`, los sonidos locales y los datos de Atlas no forman parte del checkout.
+
+El resultado de cada push aparece en **GitHub → Actions → Deployment Workflow**. En el VPS, `/var/lib/ybot-deploy/deployed-sha` contiene el último commit cuyo bot confirmó la conexión.
+
+La clave dedicada de Actions (`YBOT_DEPLOY_KEY`) solo puede invocar `/usr/local/sbin/ybot-deploy`. El script se instala por separado desde `deploy/deploy-master.sh`: un push no reemplaza esa copia de confianza. El host, puerto y clave pública SSH verificada se configuran como variables `YBOT_DEPLOY_HOST`, `YBOT_DEPLOY_PORT` y `YBOT_KNOWN_HOSTS`. Nunca uses la clave SSH personal para el workflow.
