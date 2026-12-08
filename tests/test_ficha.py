@@ -57,6 +57,8 @@ class Message:
 
 
 class Ctx:
+    prefix = 'y '
+
     def __init__(self, author, guild):
         self.author = author
         self.message = Message(author, guild)
@@ -90,53 +92,38 @@ class TestSummonBot(unittest.IsolatedAsyncioTestCase):
             await self.cog.summon_bot.callback(self.cog, ctx, accion=accion)
         return ctx
 
-    async def test_sin_argumento_alterna_rol_ficha_propio(self):
-        ctx = await self._run(self._ctx())
-        self.assertIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.add_calls, [self.ficha_role])
-
-        ctx = await self._run(self._ctx(has_ficha=True))
-        self.assertNotIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.remove_calls, [self.ficha_role])
+    async def test_sin_argumento_muestra_uso_sin_cambiar_el_rol(self):
+        for activo in (False, True):
+            ctx = await self._run(self._ctx(has_ficha=activo))
+            self.assertEqual(self.ficha_role in ctx.author.roles, activo)
+            self.assertIn('y ficha on', ctx.sent[-1])
+            self.assertIn('y ficha off', ctx.sent[-1])
 
     async def test_activar_es_idempotente(self):
-        ctx = await self._run(self._ctx(), accion="activar")
+        ctx = await self._run(self._ctx(), accion="on")
         self.assertIn(self.ficha_role, ctx.author.roles)
         self.assertEqual(ctx.author.add_calls, [self.ficha_role])
 
-        ctx = await self._run(self._ctx(has_ficha=True), accion="activar")
+        ctx = await self._run(self._ctx(has_ficha=True), accion="on")
         self.assertIn(self.ficha_role, ctx.author.roles)
         self.assertEqual(ctx.author.add_calls, [])
 
     async def test_activar_anuncia_solo_en_general_al_activar(self):
-        ctx = await self._run(self._ctx(), accion="activar")
+        ctx = await self._run(self._ctx(), accion="on")
         self.assertTrue(self.general.messages)
 
         self.general.messages = []
-        ctx = await self._run(self._ctx(has_ficha=True), accion="activar")
+        ctx = await self._run(self._ctx(has_ficha=True), accion="on")
         self.assertEqual(self.general.messages, [])
 
     async def test_desactivar_es_idempotente(self):
-        ctx = await self._run(self._ctx(has_ficha=True), accion="desactivar")
+        ctx = await self._run(self._ctx(has_ficha=True), accion="off")
         self.assertNotIn(self.ficha_role, ctx.author.roles)
         self.assertEqual(ctx.author.remove_calls, [self.ficha_role])
 
-        ctx = await self._run(self._ctx(), accion="desactivar")
+        ctx = await self._run(self._ctx(), accion="off")
         self.assertNotIn(self.ficha_role, ctx.author.roles)
         self.assertEqual(ctx.author.remove_calls, [])
-
-    async def test_estado_solo_consulta(self):
-        ctx = await self._run(self._ctx(has_ficha=True), accion="estado")
-        self.assertIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.add_calls, [])
-        self.assertEqual(ctx.author.remove_calls, [])
-        self.assertTrue(ctx.sent)
-
-        ctx = await self._run(self._ctx(), accion="estado")
-        self.assertNotIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.add_calls, [])
-        self.assertEqual(ctx.author.remove_calls, [])
-        self.assertTrue(ctx.sent)
 
     async def test_accion_invalida_no_modifica_roles(self):
         ctx = await self._run(self._ctx(), accion="volar")

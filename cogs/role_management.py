@@ -53,13 +53,13 @@ class RoleManagement(commands.Cog):
 
     @commands.command(aliases=['ficha'])
     async def summon_bot(self, ctx, *, accion=''):
-        """Alterna tu rol ficha, o usa activar, desactivar o estado."""
+        """Activa tu rol ficha con on o desactívalo con off."""
         if ctx.guild is None:
             await ctx.send('Ficha solo se puede usar dentro de un servidor.')
             return
         accion = accion.strip().lower()
-        if accion not in ('', 'activar', 'desactivar', 'estado'):
-            await ctx.send('Usa `ficha` sin argumentos para alternar, o añade `activar`, `desactivar` o `estado`.')
+        if accion not in ('on', 'off'):
+            await ctx.send(f'Usa `{ctx.prefix}ficha on` o `{ctx.prefix}ficha off`.')
             return
         role = discord.utils.get(ctx.guild.roles, name='ficha')
         if role is None:
@@ -68,8 +68,8 @@ class RoleManagement(commands.Cog):
 
         member = ctx.author
         activo = role in member.roles
-        activar = not activo if not accion else accion == 'activar'
-        if accion == 'estado' or activar == activo:
+        activar = accion == 'on'
+        if activar == activo:
             await ctx.send(f'Ficha está {"activada" if activo else "desactivada"} para ti.')
             return
 
