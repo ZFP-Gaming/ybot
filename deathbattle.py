@@ -13,6 +13,7 @@ Cada turno expone:
 import random
 
 MAX_HP = 100
+_COUNTER_BONUS = 4
 
 # (plantilla, daño_min, daño_max) — todas ofensivas, incl. objetos.
 _ACTIONS = [
@@ -63,24 +64,34 @@ def simulate_battle(rng=None):
     """Simula una batalla alternando turnos hasta KO real.
 
     rng: generador con .randrange/.random (compatible con random.Random).
-    Cada luchador puede esquivar como máximo una vez.
+    Cada luchador puede esquivar como máximo una vez y, al hacerlo, puede preparar un contraataque.
     """
     if rng is None:
         rng = random
     hp = [MAX_HP, MAX_HP]
     dodged = [False, False]  # esquiva usada por luchador
+    counterattack = False
     current = rng.randrange(2)  # iniciativa aleatoria
     while hp[0] > 0 and hp[1] > 0:
         attacker = current
         defender = 1 - current
-        if not dodged[defender] and rng.random() < 0.15:
+        evaded = not dodged[defender] and rng.random() < 0.15
+        next_counterattack = evaded and rng.random() < 0.5
+        if evaded:
             # Esquiva (una sola vez por luchador).
             dodged[defender] = True
-            yield Turn(attacker, hp, 0, _pick(rng, _DODGES))
+            damage = 0
+            text = _pick(rng, _DODGES)
+            if next_counterattack:
+                text += ". {d} prepara un contraataque"
         else:
             # Acción ofensiva: daño efectivo = vida perdida, sin overkill.
             text, lo, hi = _pick(rng, _ACTIONS)
-            damage = min(rng.randrange(lo, hi + 1), hp[defender])
+            bonus = _COUNTER_BONUS if counterattack else 0
+            damage = min(rng.randrange(lo, hi + 1) + bonus, hp[defender])
             hp[defender] -= damage
-            yield Turn(attacker, hp, damage, text)
+        if counterattack:
+            text = "¡Contraataque! " + text
+        yield Turn(attacker, hp, damage, text)
+        counterattack = next_counterattack
         current = defender

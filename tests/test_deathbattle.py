@@ -3,6 +3,7 @@
 
 import random
 import unittest
+from unittest.mock import Mock
 
 from deathbattle import MAX_HP, simulate_battle
 
@@ -68,6 +69,27 @@ class TestInvariantes(unittest.TestCase):
             elif hp[1] <= 0 < hp[0]:
                 ganadores.add(0)
         self.assertEqual(ganadores, {0, 1})
+
+    def test_contraataque_tras_esquivar_dura_un_turno_y_puede_esquivarse(self):
+        names = ("Aldric", "Vex")
+        # Tras cada esquiva se sortea si el defensor prepara un contraataque.
+        for tiradas, danos, turnos_con_anuncio in [
+            ([0.0, 0.49, 0.9, 0.9], [0, 16, 12, 12], [1, 2]),
+            ([0.0, 0.50, 0.9, 0.9], [0, 12, 12, 12], []),
+            ([0.0, 0.49, 0.0, 0.49], [0, 0, 16, 12], [1, 2, 3]),
+            ([0.0, 0.49, 0.0, 0.50], [0, 0, 12, 12], [1, 2]),
+        ]:
+            with self.subTest(tiradas=tiradas):
+                rng = Mock()
+                rng.random.side_effect = tiradas
+                # Elige siempre el primer ataque y su daño mínimo (12 PV).
+                rng.randrange.side_effect = lambda start, stop=None: 0 if stop is None else start
+                battle = simulate_battle(rng)
+                turns = [next(battle) for _ in danos]
+                self.assertEqual([turn.damage for turn in turns], danos)
+                anuncios = [i for i, turn in enumerate(turns, 1)
+                            if "contraataque" in turn.narrate(names).lower()]
+                self.assertEqual(anuncios, turnos_con_anuncio)
 
     def test_duracion_acotada(self):
         """Sin duelos larguísimos: mínimo 8 de daño por acción lo acota."""

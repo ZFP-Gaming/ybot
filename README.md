@@ -12,6 +12,8 @@ Escribe `y pelea @Martina @Leo` para enfrentar a dos usuarios (también pueden s
 
 Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares o iniciales, y el bot actualiza el mismo mensaje en cada turno con la jugada, el daño y la vida restante. Gana quien deje al rival en cero. Solo puede haber un combate a la vez por canal.
 
+Cada rival puede esquivar una vez por pelea. Cada esquiva tiene un 50 % de probabilidad de preparar un contraataque para el próximo turno. Si el contraataque acierta, suma 4 puntos de daño al golpe.
+
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
 
 Desde esta actualización, cada KO anunciado se guarda con su fecha, ganador y perdedor en la colección `bot.deathbattle_history` de MongoDB. Las estadísticas abarcan los canales del mismo servidor; en mensajes privados solo cuentan las peleas de esa conversación. No se incluyen peleas anteriores a la actualización ni combates interrumpidos antes del KO.
