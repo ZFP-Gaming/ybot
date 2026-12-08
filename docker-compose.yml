@@ -1,24 +1,22 @@
-version: '3'
 services:
   bot:
     build:
       context: .
       dockerfile: Dockerfile
-    command: "python bot.py"
     env_file: .env
+    environment:
+      # External MongoDB Atlas is configured via MONGO_URL in .env
+      # (mongodb+srv://... — SRV support provided by dnspython).
+      REDIS_URL: redis
     depends_on:
-      - db
       - redis
-    volumes:
-      - .:/app
-    tty: true
-  db:
-    image: mongo:latest
-    logging:
-      driver: none
-    ports:
-      - 27017:27017
-    volumes:
-      - ./tmp/mongodb_data:/data/db
+    restart: unless-stopped
+    # Optional: expose local sound effects as a read-only mount.
+    # Downloads of new effects will fail while mounted read-only.
+    # volumes:
+    #   - ./sound_effects:/app/sound_effects:ro
+
   redis:
-    image: redis:6.0-alpine
+    image: redis:6-alpine
+    restart: unless-stopped
+    # No published ports; only reachable by the bot on the compose network.

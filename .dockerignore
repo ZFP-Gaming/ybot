@@ -1,0 +1,21 @@
+# Allowlist build context: only what the bot needs to run is sent to the daemon.
+*
+!bot.py
+!cogs/
+!requirements.txt
+!champions.json
+!fonts/
+!images/
+!translations/
+
+# Hard denials (never part of the image, even if re-included above)
+.env
+.env-*
+**/.git
+**/.git/**
+**/*.pem
+**/*.key
+**/id_rsa*
+**/.ssh/
+tmp/
+sound_effects/
