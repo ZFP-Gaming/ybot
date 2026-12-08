@@ -5,5 +5,6 @@ tmp/mongodb_data/
 profile.jpg
 profile.png
 coins_graph.png
-cogs/__pycache__/
+__pycache__/
+*.pyc
 sound_effects/
