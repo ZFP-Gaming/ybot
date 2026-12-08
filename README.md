@@ -15,6 +15,16 @@ docker compose config --quiet
 docker compose up -d --build
 ```
 
+## Efectos de sonido
+
+La carpeta de efectos de sonido vive en el host y se monta en el contenedor con lectura/escritura, para que el bot pueda descargar efectos nuevos en ejecución. Define en `.env` la ruta del host con `SOUND_EFFECTS_DIR` (por defecto `/home/sound_effects`, la ruta del VPS):
+
+```
+SOUND_EFFECTS_DIR=/home/sound_effects
+```
+
+`docker-compose.yml` monta esa ruta en el destino fijo `/app/sound_effects` y sobrescribe `SOUND_EFFECTS_DIR` dentro del contenedor con ese destino, de modo que el código del bot siempre ve la misma ruta sin importar dónde esté la carpeta en el host. Si no defines la variable, el despliegue existente del VPS sigue funcionando con `/home/sound_effects`.
+
 ## Estado y registros
 
 ```

@@ -8,13 +8,15 @@ services:
       # External MongoDB Atlas is configured via MONGO_URL in .env
       # (mongodb+srv://... — SRV support provided by dnspython).
       REDIS_URL: redis
+      # Inside the container, always use the fixed mount destination.
+      SOUND_EFFECTS_DIR: /app/sound_effects
     depends_on:
       - redis
     restart: unless-stopped
-    # Optional: expose local sound effects as a read-only mount.
-    # Downloads of new effects will fail while mounted read-only.
-    # volumes:
-    #   - ./sound_effects:/app/sound_effects:ro
+    volumes:
+      # Host path (VPS default: /home/sound_effects) mounted read/write
+      # so the bot can also download new effects at runtime.
+      - ${SOUND_EFFECTS_DIR:-/home/sound_effects}:/app/sound_effects:rw
 
   redis:
     image: redis:6-alpine

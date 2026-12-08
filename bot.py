@@ -11,6 +11,7 @@ import youtube_dl
 import validators
 import urllib.request
 import shutil
+import tempfile
 import praw
 import matplotlib.pyplot as plt
 import redis
@@ -44,6 +45,7 @@ KARMA_COOLDOWN = 30
 BAN_TIMEOUT = 10
 TOKEN = os.getenv('DISCORD_TOKEN')
 BOT_PREFIX = os.getenv('BOT_PREFIX')
+SOUND_EFFECTS_DIR = os.getenv('SOUND_EFFECTS_DIR') or 'sound_effects'
 YOLI_URL = os.getenv('YOLI_URL')
 GSE_KEY = os.getenv('GSE_KEY')
 GSE_ID = os.getenv('GSE_ID')
@@ -444,19 +446,20 @@ async def on_voice_state_update(member, before, after):
             if voice_client and voice_client.is_connected() and voice_client.channel == after.channel:
                 if before.self_mute == False and after.self_mute == True:
                         sounds = ["aplauso", "yay", "clap1", "clap2", "clap3"]
-                        voice_client.play(discord.FFmpegPCMAudio(f'sound_effects/{random.choice(sounds)}.mp3'), after=lambda x: check_queue(voice_client))
+                        voice_client.play(discord.FFmpegPCMAudio(sound_path(random.choice(sounds))), after=lambda x: check_queue(voice_client))
                         voice_client.source = discord.PCMVolumeTransformer(voice_client.source)
                         voice_client.source.volume = bot.volume
                 if before.self_mute == True and after.self_mute == False:
-                    voice_client.play(discord.FFmpegPCMAudio(f'sound_effects/bu.mp3'), after=lambda x: check_queue(voice_client))
+                    voice_client.play(discord.FFmpegPCMAudio(sound_path('bu')), after=lambda x: check_queue(voice_client))
                     voice_client.source = discord.PCMVolumeTransformer(voice_client.source)
                     voice_client.source.volume = bot.volume
         if before.channel is None and after.channel is not None and member.bot == False:
             if voice_client and voice_client.is_connected() and voice_client.channel == after.channel:
                 id = member.id
                 data = intros.find_one({'id': id})
-                if data and data['effect'] != '' and path.exists(f'sound_effects/{data["effect"]}.mp3'):
-                    voice_client.play(discord.FFmpegPCMAudio(f'sound_effects/{data["effect"]}.mp3'))
+                intro_path = sound_path(data['effect']) if data else None
+                if intro_path and path.isfile(intro_path):
+                    voice_client.play(discord.FFmpegPCMAudio(intro_path))
                     voice_client.source = discord.PCMVolumeTransformer(voice_client.source)
                     voice_client.source.volume = bot.volume
                 else:
@@ -825,9 +828,17 @@ async def stop(ctx):
                 vc.stop()
                 await ctx.message.delete()
 
+def sound_path(effect):
+    if not effect or path.basename(effect) != effect:
+        return None
+    return path.join(SOUND_EFFECTS_DIR, f'{effect}.mp3')
+
+
 @bot.command(aliases=['s'])
 async def sound(ctx, effect):
-    sound_matches = list(glob.glob(f'sound_effects/{effect}*.mp3'))
+    sound_matches = []
+    if effect and path.basename(effect) == effect:
+        sound_matches = glob.glob(path.join(glob.escape(SOUND_EFFECTS_DIR), f'{glob.escape(effect)}*.mp3'))
     if not sound_matches:
         await ctx.send('No tengo ese sonido compare, envía un correo a soporte@ybot.com')
         return
@@ -864,8 +875,10 @@ async def sound(ctx, effect):
 
 @bot.command(name='sonidos')
 async def sound_list(ctx):
-    files_path = f'{os.getcwd()}/sound_effects'
-    files_directory = os.listdir(files_path)
+    files_directory = os.listdir(SOUND_EFFECTS_DIR)
+    if not files_directory:
+        await ctx.send('No hay sonidos disponibles.')
+        return
 
     files = sorted(files_directory)
     page_size = 20
@@ -988,12 +1001,15 @@ async def add(ctx):
     if '💻 dev' in roles:
         url = ctx.message.attachments[0].url
         print(url)
-        filename = url.split('/')[-1]
+        filename = path.basename(ctx.message.attachments[0].filename)
         opener=urllib.request.build_opener()
         opener.addheaders=[('User-Agent','Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/36.0.1941.0 Safari/537.36')]
         urllib.request.install_opener(opener)
-        urllib.request.urlretrieve(url, filename)
-        shutil.move(filename, 'sound_effects')
+        os.makedirs(SOUND_EFFECTS_DIR, exist_ok=True)
+        with tempfile.TemporaryDirectory() as staging:
+            download = path.join(staging, filename)
+            urllib.request.urlretrieve(url, download)
+            shutil.move(download, SOUND_EFFECTS_DIR)
         await ctx.message.add_reaction('✅')
     else:
         await ctx.send(ACCESS_DENIED)
@@ -1281,10 +1297,10 @@ async def pikasen(ctx, *, query):
 
 @bot.command()
 async def seba(ctx, effect):
-    sound_effect = f'sound_effects/{effect}.mp3'
+    sound_effect = sound_path(effect)
     try:
         if ctx.message.author.id == 121417708469223428:
-            if path.exists(sound_effect):
+            if sound_effect and path.isfile(sound_effect):
                 if not ctx.author.voice:
                     await ctx.send('No estás conectado a un canal de audio')
                     return
@@ -1596,7 +1612,7 @@ async def horiclicker(ctx):
             voice_client = await ensure_voice_connection(ctx.author.voice.channel)
 
         if voice_client:
-            voice_client.play(discord.FFmpegPCMAudio(f'sound_effects/fbi.mp3'), after=lambda x: check_queue(voice_client))
+            voice_client.play(discord.FFmpegPCMAudio(sound_path('fbi')), after=lambda x: check_queue(voice_client))
             voice_client.source = discord.PCMVolumeTransformer(voice_client.source)
             voice_client.source.volume = bot.volume
             await ctx.message.add_reaction('🚨')
