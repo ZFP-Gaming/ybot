@@ -258,34 +258,6 @@ async def on_member_join(member):
         await channel.send(file = discord.File("profile.png"))
 
 @bot.event
-async def on_ready():
-    logger.info('Ybot conectado a Discord')
-    viendo = [
-        i18n.t('base.statuses.a'),
-        i18n.t('base.statuses.b'),
-        i18n.t('base.statuses.c'),
-        i18n.t('base.statuses.d'),
-        i18n.t('base.statuses.e'),
-        i18n.t('base.statuses.f')
-    ]
-    actividad = [
-        '1',
-        '2'
-    ]
-    escuchar = [
-        'Rock pesado lml',
-        'Marcianeke',
-        'chinos cochinos',
-        'openings de animes',
-        'como retan a Flipito'
-    ]
-    elegir = random.choice(actividad)
-    if elegir == '1':
-        await bot.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=random.choice(viendo)))
-    else:
-        await bot.change_presence(activity=discord.Activity(type=discord.ActivityType.listening, name=random.choice(escuchar)))
-
-@bot.event
 async def on_voice_server_update(data):
     guild_id = int(data['guild_id'])
     state = voice_signal_state.setdefault(guild_id, {})
@@ -1444,17 +1416,6 @@ async def mimic(ctx, member: discord.Member, *, message=None):
 @bot.command(aliases=['zalgo', 'nicomen', 'inframundo'])
 async def zalgofy(ctx, *, message):
     await ctx.send(generate_zalgo(message))
-
-@bot.command()
-async def activity(ctx, *, message):
-    logger.info(f'{ctx.message.author.name} >> {ctx.message.content}')
-    options = message.split(',')
-    activities = {
-        'viendo': discord.ActivityType.watching,
-        'jugando': discord.ActivityType.playing,
-        'escuchando': discord.ActivityType.listening
-    }
-    await bot.change_presence(activity=discord.Activity(type=activities[options[0]], name=options[1]))
 
 @bot.command(aliases=['recuerdame', 'recuérdame', 'recordatorio'])
 async def remind(ctx, *, message):

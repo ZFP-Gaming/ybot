@@ -1,9 +1,23 @@
 es:
   start: STARTED BOT
-  statuses: 
-    a: manquear al Darío
-    b: porno de enanos
-    c: porno de enanos albinos
-    d: porno de enanos albinos con labio leporino
-    e: al Nete trabajando
-    f: al Flipito regalar horas
+  # Agrega una frase por línea, sin repetir el verbo. Una lista vacía no se sortea.
+  statuses:
+    viendo:
+      - manquear al Darío
+      - porno de enanos
+      - como banean a Vendeta
+      - Zapping 🤑
+      - al Seba como carrea
+      - al Nico como carrea
+    escuchando:
+      - rock pesado lml
+      - Marcianeke
+      - cumbia
+      - trap
+      - openings de anime
+      - como retan a Flipito
+    jugando:
+      - la Dota
+      - un lolcito
+      - al teto
+      - World of Warcraft PVE
