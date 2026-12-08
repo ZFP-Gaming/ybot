@@ -2,6 +2,7 @@
 *
 !bot.py
 !echo_mentions.py
+!voice_connection.py
 !cogs/
 !requirements.txt
 !champions.json

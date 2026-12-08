@@ -1,12 +1,8 @@
 # Runtime dependencies only (Python 3.11).
-discord.py==2.3.2
-
-# aiohttp >=3.10 rejects wss:// URLs (aio-libs/aiohttp#8481), which breaks
-# discord.py 2.3.2's gateway connection.
-aiohttp>=3.8,<3.10
-yarl>=1.8,<2
-multidict>=6.0
-async-timeout>=3.0.1
+# The voice extra includes the DAVE and PyNaCl bindings for Discord voice.
+discord.py[voice]==2.7.1
+# discord.py 2.7.1 expects process_commit/process_welcome to update DAVE keys.
+davey==0.1.7
 
 # MongoDB (external Atlas); dnspython enables mongodb+srv:// connection strings.
 pymongo>=4.3,<5
@@ -14,9 +10,6 @@ dnspython>=2.2.0
 
 # Redis client (host passed as plain hostname)
 redis>=3.5.3,<4
-
-# Voice support for discord.py 2.3.2
-PyNaCl>=1.5,<1.6
 
 youtube-dl==2020.9.6
 

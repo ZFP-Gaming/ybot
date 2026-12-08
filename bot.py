@@ -32,12 +32,12 @@ from pymongo import MongoClient
 from datetime import datetime
 from datetime import date
 from discord.ext import commands
-from discord.utils import MISSING
 from PIL import Image, ImageDraw, ImageFont
 from io import BytesIO
 from bs4 import BeautifulSoup
 from faker import Faker
 from echo_mentions import resolve_user_mentions
+from voice_connection import ensure_voice_connection, voice_signal_state
 
 
 load_dotenv()
@@ -121,116 +121,9 @@ logger = logging.getLogger('discord')
 vitoco = 525102032017948673
 
 queue = []
-voice_connecting = set()
 protected_voice_moves = {}
-voice_signal_state = {}
-
-# Guard against discord.py voice reconnect edge-case where the websocket is missing
-_original_voice_server_update = discord.voice_client.VoiceClient.on_voice_server_update
-
-async def _safe_voice_server_update(self, data):
-    """Skip closing when websocket is missing to avoid AttributeError (4006 invalid session)."""
-    if getattr(self, 'ws', None) is MISSING:
-        logger.warning('Voice websocket missing during server update; ignoring stale payload')
-        return
-    try:
-        await _original_voice_server_update(self, data)
-    except AttributeError as exc:
-        if getattr(self, 'ws', None) is MISSING:
-            logger.warning('Voice websocket missing during server update; ignored %s', exc)
-            return
-        raise
-
-discord.voice_client.VoiceClient.on_voice_server_update = _safe_voice_server_update
-
-async def _clear_stale_voice_state(guild):
-    """Force-disconnect if Discord still thinks we're in voice but the client is not."""
-    stale_client = discord.utils.get(bot.voice_clients, guild=guild)
-    if stale_client:
-        try:
-            await stale_client.disconnect(force=True)
-        except Exception:
-            logger.exception('Force disconnect failed while clearing stale voice client for guild %s', guild.id)
-    me_voice = getattr(guild.me, 'voice', None)
-    if me_voice and me_voice.channel:
-        try:
-            await guild.change_voice_state(channel=None)
-        except Exception:
-            logger.exception('Failed to clear lingering guild voice state for guild %s', guild.id)
-
-async def ensure_voice_connection(channel):
-    """Connect or move the bot to the given voice channel with extra safety."""
-    voice_client = discord.utils.get(bot.voice_clients, guild=channel.guild)
-    if voice_client and voice_client.is_connected():
-        if voice_client.channel != channel:
-            await voice_client.move_to(channel)
-        return voice_client
-
-    me_voice_state = getattr(channel.guild.me, 'voice', None)
-    if (not voice_client or not voice_client.is_connected()) and me_voice_state and me_voice_state.channel:
-        logger.info(
-            'Clearing stale voice state before connecting guild %s stuck_channel=%s',
-            channel.guild.id,
-            me_voice_state.channel.id,
-        )
-        await _clear_stale_voice_state(channel.guild)
-        await asyncio.sleep(1)
-
-    if channel.guild.id in voice_connecting:
-        logger.info('Voice connect already in progress for guild %s', channel.guild.id)
-        return None
-
-    voice_connecting.add(channel.guild.id)
-    try:
-        return await channel.connect(timeout=15, reconnect=False)
-    except asyncio.TimeoutError:
-        signal_data = voice_signal_state.get(channel.guild.id, {})
-        logger.warning(
-            'Voice connect timed out for guild %s channel %s; signals=%s; forcing cleanup and retrying',
-            channel.guild.id,
-            channel.name,
-            {
-                'state_at': signal_data.get('state_at'),
-                'state_channel': signal_data.get('state_channel'),
-                'server_at': signal_data.get('server_at'),
-                'endpoint': signal_data.get('endpoint'),
-            }
-        )
-        stuck_client = discord.utils.get(bot.voice_clients, guild=channel.guild)
-        if stuck_client:
-            try:
-                await stuck_client.disconnect(force=True)
-            except Exception:
-                logger.exception('Force disconnect failed for guild %s', channel.guild.id)
-        await _clear_stale_voice_state(channel.guild)
-        await asyncio.sleep(2)
-        try:
-            return await channel.connect(timeout=15, reconnect=False)
-        except Exception:
-            logger.exception('Voice reconnect after timeout failed for guild %s channel %s', channel.guild.id, channel.name)
-    except IndexError:
-        logger.exception('Voice connect failed with IndexError for guild %s channel %s', channel.guild.id, channel.name)
-        await asyncio.sleep(1)
-        try:
-            return await channel.connect(reconnect=False)
-        except Exception:
-            logger.exception('Voice reconnect retry failed for guild %s channel %s', channel.guild.id, channel.name)
-    except Exception:
-        signal_data = voice_signal_state.get(channel.guild.id, {})
-        logger.exception(
-            'Voice connect failed for guild %s channel %s; signals=%s',
-            channel.guild.id,
-            channel.name,
-            {
-                'state_at': signal_data.get('state_at'),
-                'state_channel': signal_data.get('state_channel'),
-                'server_at': signal_data.get('server_at'),
-                'endpoint': signal_data.get('endpoint'),
-            }
-        )
-    finally:
-        voice_connecting.discard(channel.guild.id)
-    return None
+# ensure_voice_connection y voice_signal_state provienen de voice_connection.py:
+# conexión de voz serializada por guild sin monkey patch de VoiceClient.
 
 async def get_audit_actor(guild, action, target_id):
     """Return the user responsible for the audit log action on the target, if available."""
