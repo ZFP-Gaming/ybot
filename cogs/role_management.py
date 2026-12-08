@@ -1,9 +1,48 @@
+import asyncio
+import logging
+
 import discord
 from discord.ext import commands
+from pymongo.errors import PyMongoError
+
+from voice_connection import ficha_setting_key
+
+logger = logging.getLogger(__name__)
 
 class RoleManagement(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    @commands.command(aliases=['ficha'])
+    async def summon_bot(self, ctx, *, accion=''):
+        """Activa o desactiva la autoconexión persistente del bot en este servidor."""
+        if ctx.guild is None:
+            await ctx.send('Ficha solo se puede usar dentro de un servidor.')
+            return
+        accion = accion.strip().lower()
+        if accion not in ('on', 'off'):
+            await ctx.send(f'Usa `{ctx.prefix}ficha on` o `{ctx.prefix}ficha off`.')
+            return
+        if not ctx.author.guild_permissions.manage_guild:
+            await ctx.send('Necesitas el permiso `Administrar servidor` para usar este comando.')
+            return
+
+        enabled = accion == 'on'
+        try:
+            await asyncio.to_thread(
+                self.bot.ficha_settings.update_one,
+                {'_id': ficha_setting_key(ctx.guild.id)},
+                {'$set': {'enabled': enabled}},
+                upsert=True,
+            )
+        except PyMongoError:
+            logger.exception('No pude guardar el ajuste de autoconexión para el guild %s', ctx.guild.id)
+            await ctx.send('No pude guardar el ajuste de autoconexión. Intenta de nuevo más tarde.')
+            return
+
+        await ctx.send(
+            f'Autoconexión {"activada" if enabled else "desactivada"} para este servidor.'
+        )
 
     @commands.command(aliases=['contratar'])
     async def hire(self, ctx):
@@ -50,46 +89,6 @@ class RoleManagement(commands.Cog):
             role = discord.utils.get(ctx.message.guild.roles, name = "pocaditos")
             member = ctx.message.mentions[0]
             await member.remove_roles(role)
-
-    @commands.command(aliases=['ficha'])
-    async def summon_bot(self, ctx, *, accion=''):
-        """Activa tu rol ficha con on o desactívalo con off."""
-        if ctx.guild is None:
-            await ctx.send('Ficha solo se puede usar dentro de un servidor.')
-            return
-        accion = accion.strip().lower()
-        if accion not in ('on', 'off'):
-            await ctx.send(f'Usa `{ctx.prefix}ficha on` o `{ctx.prefix}ficha off`.')
-            return
-        role = discord.utils.get(ctx.guild.roles, name='ficha')
-        if role is None:
-            await ctx.send('No existe el rol `ficha` en este servidor.')
-            return
-
-        member = ctx.author
-        activo = role in member.roles
-        activar = accion == 'on'
-        if activar == activo:
-            await ctx.send(f'Ficha está {"activada" if activo else "desactivada"} para ti.')
-            return
-
-        try:
-            if activar:
-                await member.add_roles(role)
-            else:
-                await member.remove_roles(role)
-        except discord.Forbidden:
-            await ctx.send('No puedo cambiar tu rol `ficha`. Revisa mis permisos y la posición del rol del bot.')
-            return
-
-        await ctx.send(f'Ficha {"activada" if activar else "desactivada"} para ti.')
-        if activar:
-            general = discord.utils.get(ctx.guild.text_channels, name='general')
-            if general is not None:
-                try:
-                    await general.send(f'{member.mention} se cree ficha')
-                except discord.Forbidden:
-                    pass  # El anuncio es opcional; el rol ya está asignado.
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(RoleManagement(bot))

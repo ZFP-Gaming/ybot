@@ -10,6 +10,9 @@ Sólo usa API pública (``guild.voice_client``, ``channel.connect``,
 import asyncio
 import logging
 
+import discord
+from pymongo.errors import PyMongoError
+
 logger = logging.getLogger('discord')
 
 CONNECT_TIMEOUT = 15
@@ -20,6 +23,27 @@ _guild_locks = {}
 
 # Diagnóstico de señales VOICE_STATE_UPDATE / VOICE_SERVER_UPDATE por guild.
 voice_signal_state = {}
+
+
+def ficha_setting_key(guild_id):
+    return f'ficha_autojoin:{guild_id}'
+
+
+async def ficha_autojoin(member, channel, settings):
+    """Only the automatic path is gated. Never move an existing client."""
+    if member.bot or not any(role.name == 'ficha' for role in member.roles):
+        return
+
+    async def allowed():
+        try:
+            setting = await asyncio.to_thread(settings.find_one, {'_id': ficha_setting_key(member.guild.id)})
+        except PyMongoError:
+            logger.exception('Cannot read ficha setting for guild %s; skipping autojoin', member.guild.id)
+            return False
+        return ((setting is None or setting.get('enabled') is True)
+                and member.voice is not None and member.voice.channel == channel)
+
+    return await ensure_voice_connection(channel, autojoin_allowed=allowed)
 
 
 def _get_guild_lock(guild_id):
@@ -56,7 +80,7 @@ async def _clear_stale_voice_state(guild):
             logger.exception('Failed to clear lingering guild voice state for guild %s', guild.id)
 
 
-async def ensure_voice_connection(channel, *, timeout=CONNECT_TIMEOUT, retries=CONNECT_RETRIES):
+async def ensure_voice_connection(channel, *, timeout=CONNECT_TIMEOUT, retries=CONNECT_RETRIES, autojoin_allowed=None):
     """Conecta o mueve al bot al canal de voz, serializado por guild.
 
     Adquiere el lock del guild antes de consultar o limpiar estado y lo
@@ -68,6 +92,8 @@ async def ensure_voice_connection(channel, *, timeout=CONNECT_TIMEOUT, retries=C
         # Reevaluar el cliente dentro del lock: otra llamada pudo conectar.
         voice_client = guild.voice_client
         if voice_client and voice_client.is_connected():
+            if autojoin_allowed is not None:
+                return None
             if voice_client.channel != channel:
                 await voice_client.move_to(channel)
             return voice_client
@@ -75,6 +101,8 @@ async def ensure_voice_connection(channel, *, timeout=CONNECT_TIMEOUT, retries=C
         me_voice_state = getattr(guild.me, 'voice', None)
         stale_registered_client = voice_client is not None and not voice_client.is_connected()
         if stale_registered_client or (me_voice_state and me_voice_state.channel):
+            if autojoin_allowed is not None and not await autojoin_allowed():
+                return None
             logger.info(
                 'Clearing stale voice state before connecting guild %s stuck_channel=%s stale_client=%s',
                 guild.id,
@@ -86,8 +114,25 @@ async def ensure_voice_connection(channel, *, timeout=CONNECT_TIMEOUT, retries=C
 
         attempts = 1 + max(0, retries)
         for attempt in range(1, attempts + 1):
+            if autojoin_allowed is not None:
+                if not await autojoin_allowed():
+                    return None
+                logger.info('Ficha autojoin: guild=%s channel=%s attempt=%s/%s',
+                            guild.id, channel.name, attempt, attempts)
             try:
                 return await channel.connect(timeout=timeout, reconnect=False)
+            except discord.ConnectionClosed as exc:
+                logger.warning('Voice handshake closed: guild=%s channel=%s code=%s attempt=%s/%s',
+                               guild.id, channel.name, exc.code, attempt, attempts)
+                if exc.code != 4006 or attempt == attempts:
+                    return None
+                # Discord invalidated the session. discord.py already sent a leave;
+                # don't send another one, or resume the rejected session.
+                await asyncio.sleep(2)
+                me_voice = getattr(guild.me, 'voice', None)
+                if guild.voice_client is not None or (me_voice and me_voice.channel):
+                    logger.warning('Skipping fresh session: guild %s has not left voice', guild.id)
+                    return None
             except asyncio.TimeoutError:
                 logger.warning(
                     'Voice connect timed out for guild %s channel %s (attempt %s/%s); signals=%s; forcing cleanup and retrying',

@@ -74,6 +74,75 @@ class TestEnsureVoiceConnection(unittest.TestCase):
     def _mock_sleep(self):
         return mock.patch.object(voice_connection.asyncio, 'sleep', new=mock.AsyncMock())
 
+    def test_sesion_invalida_reintenta_una_vez_sin_reanudar(self):
+        guild = FakeGuild(30)
+        channel = FakeChannel(guild)
+        client = FakeVoiceClient(guild, channel)
+        channel._connect_impl = mock.AsyncMock(side_effect=[
+            discord.ConnectionClosed(None, shard_id=None, code=4006), client,
+        ])
+        with self._mock_sleep():
+            self.assertIs(asyncio.run(voice_connection.ensure_voice_connection(channel)), client)
+        self.assertEqual(channel.connect_calls, [{'timeout': 15, 'reconnect': False}] * 2)
+
+    def test_cierre_no_entra_en_bucle_ni_reconecta_tras_expulsion(self):
+        for code, expected in ((4006, 2), (4014, 1), (4021, 1)):
+            channel = FakeChannel(FakeGuild(31), connect_impl=mock.AsyncMock(
+                side_effect=discord.ConnectionClosed(None, shard_id=None, code=code)))
+            with self._mock_sleep():
+                self.assertIsNone(asyncio.run(voice_connection.ensure_voice_connection(channel)))
+            self.assertEqual(len(channel.connect_calls), expected)
+
+    def test_sesion_invalida_no_reentra_sin_confirmar_la_salida(self):
+        guild = FakeGuild(35)
+        channel = FakeChannel(guild)
+
+        async def rejected(channel):
+            guild.me.voice = SimpleNamespace(channel=channel)
+            raise discord.ConnectionClosed(None, shard_id=None, code=4006)
+
+        channel._connect_impl = rejected
+        with self._mock_sleep():
+            self.assertIsNone(asyncio.run(voice_connection.ensure_voice_connection(channel)))
+        self.assertEqual(len(channel.connect_calls), 1)
+        self.assertEqual(guild.voice_state_calls, [])
+
+    def test_ficha_lee_interruptor_antes_de_autoconectar(self):
+        guild = FakeGuild(32)
+        channel = FakeChannel(guild)
+        member = SimpleNamespace(bot=False, roles=[SimpleNamespace(name='ficha')], guild=guild,
+                                 voice=SimpleNamespace(channel=channel))
+        settings = mock.Mock()
+        settings.find_one.side_effect = [{'enabled': False}, None]
+        self.assertIsNone(asyncio.run(voice_connection.ficha_autojoin(member, channel, settings)))
+        self.assertEqual(channel.connect_calls, [])
+        self.assertIsNotNone(asyncio.run(voice_connection.ficha_autojoin(member, channel, settings)))
+        self.assertEqual(len(channel.connect_calls), 1)
+        self.assertEqual(settings.find_one.call_args_list, [mock.call({'_id': 'ficha_autojoin:32'})] * 2)
+
+    def test_apagar_ficha_durante_4006_impide_segundo_intento(self):
+        guild = FakeGuild(33)
+        channel = FakeChannel(guild, connect_impl=mock.AsyncMock(
+            side_effect=discord.ConnectionClosed(None, shard_id=None, code=4006)))
+        member = SimpleNamespace(bot=False, roles=[SimpleNamespace(name='ficha')], guild=guild,
+                                 voice=SimpleNamespace(channel=channel))
+        settings = mock.Mock()
+        settings.find_one.side_effect = [{'enabled': True}, {'enabled': False}]
+        with self._mock_sleep():
+            self.assertIsNone(asyncio.run(voice_connection.ficha_autojoin(member, channel, settings)))
+        self.assertEqual(len(channel.connect_calls), 1)
+
+    def test_ficha_no_mueve_una_conexion_que_gano_la_carrera(self):
+        guild = FakeGuild(34)
+        channel = FakeChannel(guild)
+        other = FakeVoiceClient(guild, FakeChannel(guild))
+        guild._voice_clients.append(other)
+        member = SimpleNamespace(bot=False, roles=[SimpleNamespace(name='ficha')], guild=guild,
+                                 voice=SimpleNamespace(channel=channel))
+        self.assertIsNone(asyncio.run(voice_connection.ficha_autojoin(member, channel, mock.Mock())))
+        self.assertEqual(other.move_calls, [])
+        self.assertEqual(channel.connect_calls, [])
+
     def test_reevalua_cliente_existente_y_mueve_si_canal_distinto(self):
         guild = FakeGuild(2)
         canal_viejo = FakeChannel(guild, name='viejo')

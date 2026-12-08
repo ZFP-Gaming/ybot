@@ -1,16 +1,8 @@
 import unittest
 
+from pymongo.errors import PyMongoError
+
 from cogs.role_management import RoleManagement
-
-FICHA = "ficha"
-
-
-class Role:
-    def __init__(self, name):
-        self.name = name
-
-    def __repr__(self):
-        return f"Role({self.name!r})"
 
 
 class Channel:
@@ -24,30 +16,18 @@ class Channel:
 
 
 class Member:
-    def __init__(self, name, user_id, roles):
+    def __init__(self, name, user_id, manage_guild=False):
         self.name = name
         self.id = user_id
         self.mention = f"<@{user_id}>"
-        self.roles = list(roles)
-        self.add_calls = []
-        self.remove_calls = []
-
-    async def add_roles(self, role, **kwargs):
-        self.add_calls.append(role)
-        if role not in self.roles:
-            self.roles.append(role)
-
-    async def remove_roles(self, role, **kwargs):
-        self.remove_calls.append(role)
-        if role in self.roles:
-            self.roles.remove(role)
+        self.guild_permissions = type('Perms', (), {'manage_guild': manage_guild})()
 
 
 class Guild:
-    def __init__(self, roles, channels):
-        self.roles = roles
-        self.text_channels = channels
-        self.channels = channels
+    def __init__(self, guild_id=222, channels=None):
+        self.id = guild_id
+        self.text_channels = channels if channels is not None else []
+        self.channels = self.text_channels
 
 
 class Message:
@@ -70,20 +50,33 @@ class Ctx:
         return None
 
 
+class FakeCollection:
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.calls = []
+
+    def update_one(self, filter, update, upsert=False):
+        if self.fail:
+            raise PyMongoError('db down')
+        self.calls.append({'filter': filter, 'update': update, 'upsert': upsert})
+
+
+class FakeBot:
+    def __init__(self, collection):
+        self.ficha_settings = collection
+
+
 class TestSummonBot(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.ficha_role = Role(FICHA)
-        self.general = Channel("general")
-        self.guild = Guild(
-            roles=[Role("recorrido"), self.ficha_role, Role("tcg-flip")],
-            channels=[Channel("recorrido"), self.general],
-        )
-        self.cog = RoleManagement(bot=None)
+        self.collection = FakeCollection()
+        self.cog = RoleManagement(bot=FakeBot(self.collection))
+        self.guild = Guild(guild_id=777, channels=[Channel('general')])
 
-    def _ctx(self, has_ficha=False):
-        roles = [self.ficha_role] if has_ficha else []
-        author = Member("Ernesto", 111, roles)
-        return Ctx(author, self.guild)
+    def _ctx(self, manage_guild=True, guild='default'):
+        author = Member('Ernesto', 111, manage_guild=manage_guild)
+        if guild == 'dm':
+            return Ctx(author, None)
+        return Ctx(author, self.guild if guild == 'default' else guild)
 
     async def _run(self, ctx, accion=None):
         if accion is None:
@@ -92,49 +85,64 @@ class TestSummonBot(unittest.IsolatedAsyncioTestCase):
             await self.cog.summon_bot.callback(self.cog, ctx, accion=accion)
         return ctx
 
-    async def test_sin_argumento_muestra_uso_sin_cambiar_el_rol(self):
-        for activo in (False, True):
-            ctx = await self._run(self._ctx(has_ficha=activo))
-            self.assertEqual(self.ficha_role in ctx.author.roles, activo)
+    def test_alias_ficha_conservado(self):
+        self.assertIn('ficha', self.cog.summon_bot.aliases)
+        self.assertNotIn('autojoin', self.cog.summon_bot.aliases)
+
+    async def test_fuera_de_servidor_no_escribe_nada(self):
+        ctx = await self._run(self._ctx(guild='dm'), accion='on')
+        self.assertEqual(self.collection.calls, [])
+        self.assertIn('servidor', ctx.sent[-1])
+
+    async def test_sin_permiso_manage_guild_no_escribe_nada(self):
+        ctx = await self._run(self._ctx(manage_guild=False), accion='on')
+        self.assertEqual(self.collection.calls, [])
+        self.assertIn('Administrar servidor', ctx.sent[-1])
+
+    async def test_accion_invalida_no_escribe_nada(self):
+        for accion in ('', 'volar', 'ON OFF'):
+            ctx = await self._run(self._ctx(), accion=accion)
+            self.assertEqual(self.collection.calls, [])
             self.assertIn('y ficha on', ctx.sent[-1])
             self.assertIn('y ficha off', ctx.sent[-1])
 
-    async def test_activar_es_idempotente(self):
-        ctx = await self._run(self._ctx(), accion="on")
-        self.assertIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.add_calls, [self.ficha_role])
+    async def test_on_persiste_documento_por_guild_con_upsert(self):
+        ctx = await self._run(self._ctx(), accion='on')
+        self.assertEqual(len(self.collection.calls), 1)
+        call = self.collection.calls[0]
+        self.assertEqual(call['filter'], {'_id': 'ficha_autojoin:777'})
+        self.assertEqual(call['update'], {'$set': {'enabled': True}})
+        self.assertTrue(call['upsert'])
+        self.assertIn('activada', ctx.sent[-1])
 
-        ctx = await self._run(self._ctx(has_ficha=True), accion="on")
-        self.assertIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.add_calls, [])
+    async def test_off_persiste_documento_por_guild_con_upsert(self):
+        ctx = await self._run(self._ctx(), accion='off')
+        call = self.collection.calls[0]
+        self.assertEqual(call['filter'], {'_id': 'ficha_autojoin:777'})
+        self.assertEqual(call['update'], {'$set': {'enabled': False}})
+        self.assertTrue(call['upsert'])
+        self.assertIn('desactivada', ctx.sent[-1])
 
-    async def test_activar_anuncia_solo_en_general_al_activar(self):
-        ctx = await self._run(self._ctx(), accion="on")
-        self.assertTrue(self.general.messages)
+    async def test_scope_por_guild_separa_documentos(self):
+        otro_guild = Guild(guild_id=888)
+        await self._run(self._ctx(), accion='on')
+        await self._run(self._ctx(guild=otro_guild), accion='off')
+        self.assertEqual(
+            [c['filter'] for c in self.collection.calls],
+            [{'_id': 'ficha_autojoin:777'}, {'_id': 'ficha_autojoin:888'}],
+        )
 
-        self.general.messages = []
-        ctx = await self._run(self._ctx(has_ficha=True), accion="on")
-        self.assertEqual(self.general.messages, [])
+    async def test_error_de_bd_mensaje_claro(self):
+        self.cog = RoleManagement(bot=FakeBot(FakeCollection(fail=True)))
+        with self.assertLogs('cogs.role_management', level='ERROR'):
+            ctx = await self._run(self._ctx(), accion='on')
+        self.assertIn('No pude guardar', ctx.sent[-1])
 
-    async def test_desactivar_es_idempotente(self):
-        ctx = await self._run(self._ctx(has_ficha=True), accion="off")
-        self.assertNotIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.remove_calls, [self.ficha_role])
-
-        ctx = await self._run(self._ctx(), accion="off")
-        self.assertNotIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.remove_calls, [])
-
-    async def test_accion_invalida_no_modifica_roles(self):
-        ctx = await self._run(self._ctx(), accion="volar")
-        self.assertNotIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.add_calls, [])
-        self.assertEqual(ctx.author.remove_calls, [])
-
-        ctx = await self._run(self._ctx(has_ficha=True), accion="volar")
-        self.assertIn(self.ficha_role, ctx.author.roles)
-        self.assertEqual(ctx.author.add_calls, [])
-        self.assertEqual(ctx.author.remove_calls, [])
+    async def test_no_toca_roles_ni_anuncia(self):
+        ctx = self._ctx()
+        await self._run(ctx, accion='on')
+        for channel in self.guild.text_channels:
+            self.assertEqual(channel.messages, [])
 
 
 if __name__ == "__main__":

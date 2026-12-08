@@ -37,7 +37,7 @@ from io import BytesIO
 from bs4 import BeautifulSoup
 from faker import Faker
 from echo_mentions import resolve_user_mentions
-from voice_connection import ensure_voice_connection, voice_signal_state
+from voice_connection import ensure_voice_connection, ficha_autojoin, voice_signal_state
 
 
 load_dotenv()
@@ -96,6 +96,7 @@ intents = discord.Intents.all()
 intents.members = True
 
 bot = commands.Bot(command_prefix=f'{BOT_PREFIX} ', intents=intents)
+bot.ficha_settings = settings
 bot.volume = 0.2
 bot.horiclicks = 0
 
@@ -357,16 +358,12 @@ async def on_voice_state_update(member, before, after):
                     voice_client.source.volume = bot.volume
                 else:
                     print(f'{member.name} no tiene un sonido registrado')
-            else:
-                roles = [o.name for o in member.roles]
-                if ('ficha' in roles) and (voice_client is None or not voice_client.is_connected()):
-                    voice_client = await ensure_voice_connection(after.channel)
-                    if voice_client is None:
-                        logger.warning('No se pudo conectar al canal de voz para %s', member)
+            elif voice_client is None or not voice_client.is_connected():
+                voice_client = await ficha_autojoin(member, after.channel, bot.ficha_settings)
         if voice_client and voice_client.is_connected() and voice_client.channel:
             connected_users = voice_client.channel.members
             if len(connected_users) == 1 and connected_users[0].bot:
-                print('Voice channel empty, leaving...')
+                logger.info('Leaving empty voice channel: guild=%s channel=%s', member.guild.id, voice_client.channel.id)
                 await voice_client.disconnect()
     except Exception as e:
         logger.error(e)

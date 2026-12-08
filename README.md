@@ -19,9 +19,9 @@ docker compose up -d --build
 
 ### Conexión automática con `ficha`
 
-`y ficha on` activa la conexión automática **para ti** en ese servidor; `y ficha off` la desactiva. La preferencia se guarda en tu rol `ficha`.
+`y ficha on` activa la conexión automática **en todo el servidor**; `y ficha off` la desactiva. Requiere el permiso **Gestionar servidor**. El ajuste se conserva tras reinicios; sin un ajuste previo, la función sigue activa.
 
-Con el rol activo, cuando entras a voz desde fuera y el bot no está conectado, intenta unirse a tu canal. No abandona otro canal para seguirte. Desactivarlo evita futuras conexiones por tu entrada; no expulsa al bot ni deshabilita comandos manuales como `y s hola`.
+Cuando está activa y una persona con el rol `ficha` entra a voz desde fuera, el bot intenta unirse si no está en otro canal. El comando no cambia los roles de nadie. Apagarlo evita futuras autoconexiones; no expulsa al bot ni deshabilita comandos manuales como `y s hola`.
 
 ### Archivos de sonido
 
