@@ -30,11 +30,31 @@ _ACTIONS = [
     ("{a} lanza una bomba de fuego a {d}", 13, 23),
     ("{a} lanza un frasco de ácido alquímico a {d}", 15, 25),
     ("{a} golpea a {d} con un martillo encantado", 12, 21),
+    # Counter-Strike
+    ("{a} sorprende a {d} con un no-scope de AWP en Dust II", 18, 28),
+    ("{a} encadena tres saltos de conejo y alcanza a {d} con la Zeus x27", 10, 18),
+    ("{a} le cobra a {d} el peaje de Banana con las Berettas dobles", 9, 17),
+    # Valorant
+    ("{a} activa la Tormenta de Cuchillas de Jett y alcanza a {d} en pleno salto", 13, 23),
+    ("{a} manda al bot explosivo de Raze a perseguir a {d}", 10, 20),
+    ("{a} invoca el Golpe Orbital de Brimstone justo donde {d} iba a plantar la Spike", 16, 26),
+    # Dota 2
+    ("{a} engancha a {d} con el gancho de Pudge y lo saca del río", 12, 22),
+    ("{a} sorprende a {d} con un Omnislash de Juggernaut entre los creeps", 15, 25),
+    ("{a} invoca la Laguna Blade de Lina y le chamusca la capa a {d}", 14, 24),
+    # GTA
+    ("{a} salta una rampa de Los Santos y aterriza con la BMX encima de {d}", 8, 16),
+    ("{a} hace girar su lowrider al ritmo de Radio Los Santos y manda a volar a {d}", 11, 21),
+    ("{a} le arruina a {d} la entrega de Pizza Boy con un pizzazo", 9, 17),
 ]
 _DODGES = [
     "{a} lanza un rayo arcano, pero {d} lo esquiva ágilmente",
     "{a} ataca con su espada rúnica, pero {d} se aparta a tiempo",
     "{a} lanza un frasco de ácido, pero {d} lo evita con un salto",
+    "{a} asoma con la AWP, pero {d} ya cruzó las puertas de Dust II",
+    "{a} manda al bot explosivo de Raze, pero {d} se esfuma con el dash de Jett",
+    "{a} lanza el gancho de Pudge, pero {d} se aparta y el gancho se lleva un creep",
+    "{a} llega derrapando desde Grove Street, pero {d} se sube al tren justo a tiempo",
 ]
 
 

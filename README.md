@@ -14,7 +14,11 @@ Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares
 
 Cada rival puede esquivar una vez por pelea. Cada esquiva tiene un 50 % de probabilidad de preparar un contraataque para el próximo turno. Si el contraataque acierta, suma 4 puntos de daño al golpe.
 
+Los ataques y las esquivas mezclan fantasía con jugadas de Counter-Strike, Valorant, Dota 2 y GTA: en un turno puede aparecer el gancho de Pudge y en el siguiente, una BMX de Los Santos.
+
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
+
+`y top` muestra hasta diez combatientes (cuentas y personajes) con más victorias registradas en el servidor o en la conversación privada actual. Se ordena por número de victorias, no por porcentaje; solo aparecen quienes hayan ganado al menos una vez. `y ranking` sigue mostrando el karma.
 
 Cada victoria anunciada por KO o huida se guarda con su fecha, ganador y perdedor en la colección `bot.deathbattle_history` de MongoDB. Las estadísticas abarcan los canales del mismo servidor; en mensajes privados solo cuentan las peleas de esa conversación. No se incluyen peleas anteriores a la incorporación del historial ni combates interrumpidos antes del resultado.
 

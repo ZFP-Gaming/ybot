@@ -170,6 +170,40 @@ class DeathBattle(commands.Cog):
             text = f'{display_text(name)} no tiene peleas registradas aquí.'
         await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
 
+    @commands.command(aliases=['toppeleas'])
+    async def top(self, ctx):
+        """Muestra el top 10 de victorias de Death Battle en este servidor o conversa."""
+        pipeline = [
+            {'$match': {'scope': battle_scope(ctx)}},
+            {'$group': {'_id': '$winner.key',
+                        'wins': {'$sum': 1},
+                        'name': {'$first': '$winner.name'}}},
+            {'$sort': {'wins': -1, '_id': 1}},
+            {'$limit': 10},
+        ]
+
+        def run_aggregation():
+            return list(self.history.aggregate(pipeline))
+
+        try:
+            rows = await asyncio.to_thread(run_aggregation)
+        except PyMongoError:
+            logger.exception('Error al consultar el ranking de Death Battle')
+            await ctx.send('No pude consultar el historial. Intenta de nuevo más tarde.')
+            return
+
+        if not rows:
+            await ctx.send('Todavía no hay peleas registradas aquí.')
+            return
+
+        medals = ('🥇', '🥈', '🥉')
+        lines = []
+        for position, row in enumerate(rows, 1):
+            badge = medals[position - 1] if position <= len(medals) else f'{position}.'
+            noun = 'victoria' if row['wins'] == 1 else 'victorias'
+            lines.append(f'{badge} {display_text(row["name"])}: {row["wins"]} {noun}')
+        await ctx.send('\n'.join(lines), allowed_mentions=discord.AllowedMentions.none())
+
     @winrate.error
     async def winrate_error(self, ctx, error):
         if isinstance(error, commands.ArgumentParsingError):

@@ -10,6 +10,7 @@ import discord
 from discord.ext import commands
 from PIL import Image
 from deathbattle import Turn, simulate_battle
+from pymongo.errors import PyMongoError
 
 
 def _dig(document, path):
@@ -28,12 +29,14 @@ class FakeHistoryCollection:
     Reproduce la forma de uso acordada:
     - update_one({'_id': ...}, {'$setOnInsert': document}, upsert=True)
     - count_documents({'scope': ..., 'winner.key'|'loser.key': ...})
+    - aggregate([{'$match': ...}, {'$group': ...}, {'$sort': ...}, {'$limit': ...}])
     """
 
     def __init__(self):
         self.documents = {}
         self.updates = []
         self.queries = []
+        self.aggregations = []
 
     def update_one(self, filter, update, upsert=False):
         self.updates.append((dict(filter), update, upsert))
@@ -49,6 +52,49 @@ class FakeHistoryCollection:
         return sum(1 for document in self.documents.values()
                    if all(_dig(document, key) == expected
                           for key, expected in filter.items()))
+
+    def aggregate(self, pipeline):
+        """Ejecuta el pipeline acotado usado por `toppeleas` sobre los documentos."""
+        self.aggregations.append([dict(stage) for stage in pipeline])
+        documents = [dict(document) for document in self.documents.values()]
+        for stage in pipeline:
+            operation, spec = next(iter(stage.items()))
+            if operation == '$match':
+                documents = [document for document in documents
+                             if all(_dig(document, key) == expected
+                                    for key, expected in spec.items())]
+            elif operation == '$group':
+                documents = self._group(documents, spec)
+            elif operation == '$sort':
+                for key, direction in reversed(list(spec.items())):
+                    documents.sort(key=lambda document, k=key: document[k],
+                                    reverse=direction < 0)
+            elif operation == '$limit':
+                documents = documents[:spec]
+            else:
+                raise AssertionError(f'Etapa de agregación no soportada: {operation}')
+        return iter(documents)
+
+    @staticmethod
+    def _group(documents, spec):
+        id_path = spec['_id'][1:]  # '$winner.key' -> 'winner.key'
+        buckets = {}
+        for document in documents:
+            buckets.setdefault(_dig(document, id_path), []).append(document)
+        rows = []
+        for key, members in buckets.items():
+            row = {'_id': key}
+            for field, expression in spec.items():
+                if field == '_id':
+                    continue
+                if isinstance(expression, dict) and '$first' in expression:
+                    row[field] = _dig(members[0], expression['$first'][1:])
+                elif expression == {'$sum': 1}:
+                    row[field] = len(members)
+                else:
+                    raise AssertionError(f'Expresión de grupo no soportada: {expression}')
+            rows.append(row)
+        return rows
 
 
 class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
@@ -326,3 +372,109 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         text = self.sent_text(ctx)
         self.assertTrue(text)
         self.assertNotRegex(text, r'\d+\.\d\s*%')
+
+    async def test_toppeleas_top_10_ordenado_y_desempatado_por_clave(self):
+        for number in range(3):
+            self.record_fight(f't{number}', 'dm:7', 'user:42', 'user:77',
+                              winner_name='Ernesto')
+        for number in range(2):
+            self.record_fight(f'b{number}', 'dm:7', 'name:bruja', 'user:77',
+                              winner_name='Bruja')
+        for number in range(2):
+            self.record_fight(f'a{number}', 'dm:7', 'name:alquimista', 'user:77',
+                              winner_name='Alquimista')
+        for number in range(200, 209):
+            self.record_fight(f's{number}', 'dm:7', f'user:{number}', 'user:77',
+                              winner_name=f'R{number}')
+
+        ctx = await self.context('y top')
+        self.assertEqual(ctx.command.name, 'top')
+        self.assertIs(ctx.command, self.bot.get_command('toppeleas'))
+        await ctx.command.invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        lines = self.sent_text(ctx).splitlines()
+        self.assertEqual(len(lines), 10)
+        self.assertIn('🥇', lines[0])
+        self.assertIn('Ernesto', lines[0])
+        self.assertIn('3 victorias', lines[0])
+        self.assertIn('Alquimista', lines[1])
+        self.assertIn('Bruja', lines[2])
+        self.assertIn('2 victorias', lines[1])
+        for position, number in enumerate(range(200, 207), 3):
+            self.assertIn(f'R{number}', lines[position])
+        text = self.sent_text(ctx)
+        self.assertNotIn('R207', text)
+        self.assertNotIn('R208', text)
+        match, group, sort, limit = self.history.aggregations[0]
+        self.assertEqual(match, {'$match': {'scope': 'dm:7'}})
+        self.assertEqual(group['$group']['_id'], '$winner.key')
+        self.assertEqual(sort, {'$sort': {'wins': -1, '_id': 1}})
+        self.assertEqual(limit, {'$limit': 10})
+
+    async def test_toppeleas_agrupa_por_clave_y_usa_nombre_almacenado(self):
+        self.record_fight('a', 'dm:7', 'user:123', 'user:42', winner_name='Friday')
+        self.record_fight('b', 'dm:7', 'user:123', 'user:42', winner_name='Friday Renombrado')
+        self.record_fight('c', 'dm:7', 'name:mago lunar', 'user:42', winner_name='Mago Lunar')
+
+        ctx = await self.context('y toppeleas')
+        await ctx.command.invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        lines = self.sent_text(ctx).splitlines()
+        self.assertEqual(len(lines), 2)
+        friday, = [line for line in lines if 'Friday' in line]
+        self.assertIn('2 victorias', friday)
+        self.assertNotIn('Renombrado', self.sent_text(ctx))
+        self.assertIn('Mago Lunar', self.sent_text(ctx))
+
+    async def test_toppeleas_aisla_por_scope(self):
+        self.record_fight('g0', 'guild:99', 'user:42', 'user:123', winner_name='Ernesto')
+        self.record_fight('d0', 'dm:7', 'user:123', 'user:42', winner_name='Friday')
+
+        guild_ctx = await self.context('y toppeleas', guild=SimpleNamespace(id=99))
+        await self.bot.get_command('toppeleas').invoke(guild_ctx)
+        guild_text = self.sent_text(guild_ctx)
+        self.assertIn('Ernesto', guild_text)
+        self.assertNotIn('Friday', guild_text)
+
+        dm_ctx = await self.context('y toppeleas')
+        dm_ctx.send = AsyncMock()
+        await self.bot.get_command('toppeleas').invoke(dm_ctx)
+        dm_text = self.sent_text(dm_ctx)
+        self.assertIn('Friday', dm_text)
+        self.assertNotIn('Ernesto', dm_text)
+
+    async def test_toppeleas_sin_peleas_avisa(self):
+        ctx = await self.context('y toppeleas')
+        await self.bot.get_command('toppeleas').invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        text = self.sent_text(ctx)
+        self.assertTrue(text)
+        self.assertNotIn('🥇', text)
+        self.assertNotRegex(text, r'\d+\s+victoria')
+
+    async def test_toppeleas_escapa_nombres(self):
+        self.record_fight('a', 'dm:7', 'name:mago **lunar**', 'user:42',
+                          winner_name='Mago **Lunar**')
+
+        ctx = await self.context('y toppeleas')
+        await ctx.command.invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        text = self.sent_text(ctx)
+        self.assertIn('Mago \\*\\*Lunar\\*\\*', text)
+        self.assertNotIn('Mago **Lunar**', text)
+        allowed = ctx.send.call_args.kwargs['allowed_mentions']
+        self.assertIs(allowed.everyone, False)
+
+    async def test_toppeleas_error_de_consulta_avisa(self):
+        self.record_fight('a', 'dm:7', 'user:42', 'user:123')
+        self.history.aggregate = Mock(side_effect=PyMongoError('fallo de conexión'))
+
+        ctx = await self.context('y toppeleas')
+        await self.bot.get_command('toppeleas').invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        self.assertIn('No pude consultar el historial', self.sent_text(ctx))
