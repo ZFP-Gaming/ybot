@@ -3,7 +3,7 @@
 
 import random
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from deathbattle import MAX_HP, simulate_battle
 
@@ -15,13 +15,33 @@ class TestInvariantes(unittest.TestCase):
     def test_max_hp_constante(self):
         self.assertEqual(MAX_HP, 100)
 
-    def test_ko_real_y_terminacion(self):
+    def test_termina_en_ko_o_huida(self):
         for seed in range(50):
             turns = self._run(seed)
             self.assertTrue(turns)
-            hp = turns[-1].hp
-            self.assertTrue(hp[0] <= 0 or hp[1] <= 0,
-                            "debe terminar con un KO real (seed %d)" % seed)
+            final = turns[-1]
+            defensor = 1 - final.attacker
+            if final.defender_fled:
+                self.assertIn(final.hp[defensor], range(1, 11))
+            else:
+                self.assertEqual(final.hp[defensor], 0)
+            self.assertFalse(any(t.defender_fled for t in turns[:-1]))
+
+    def test_huida_segun_vida_restante_y_tirada(self):
+        for hp, tirada, huye in [(11, 0.0, False), (10, 0.009, True),
+                                 (10, 0.01, False), (1, 0.0, True), (0, 0.0, False)]:
+            with self.subTest(hp=hp, tirada=tirada), patch('deathbattle.MAX_HP', hp + 18):
+                rng = Mock()
+                rng.randrange.side_effect = [1, 0, 18]  # B golpea a A por 18 PV.
+                rng.random.side_effect = [0.9, tirada]
+                battle = simulate_battle(rng)
+                turn = next(battle)
+                self.assertEqual(turn.hp[0], hp)
+                self.assertEqual(turn.defender_fled, huye)
+                if huye:
+                    self.assertIn('A huye', turn.narrate(('A', 'B')))
+                if huye or hp == 0:
+                    self.assertIsNone(next(battle, None))
 
     def test_dano_igual_vida_perdida(self):
         """Diferencia exacta de PV en todos los turnos, incl. esquiva y final."""
@@ -39,8 +59,6 @@ class TestInvariantes(unittest.TestCase):
                                  % seed)
                 self.assertGreaterEqual(t.damage, 0)
                 prev_hp = t.hp
-            # Turno final: KO exacto, sin overkill.
-            self.assertEqual(min(turns[-1].hp), 0)
 
     def test_alternancia_hasta_ko(self):
         for seed in range(30):

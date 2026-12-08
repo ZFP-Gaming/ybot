@@ -10,13 +10,13 @@ Si el nombre no coincide con una cuenta o hay varias coincidencias, se publica c
 
 Escribe `y pelea @Martina @Leo` para enfrentar a dos usuarios (también pueden ser bots), o `y pelea "Mago Lunar" Dragón` para enfrentar personajes. `battle` y `deathbattle` funcionan igual. Puedes mezclar una mención y un nombre. Sustituye `y` por el prefijo configurado y pon entre comillas los nombres con espacios.
 
-Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares o iniciales, y el bot actualiza el mismo mensaje en cada turno con la jugada, el daño y la vida restante. Gana quien deje al rival en cero. Solo puede haber un combate a la vez por canal.
+Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares o iniciales, y el bot actualiza el mismo mensaje en cada turno con la jugada, el daño y la vida restante. Gana quien deje al rival en cero o lo haga huir. Si un golpe deja a un rival con entre 1 y 10 PV, tiene un 1 % de probabilidad de huir. En ese caso, el bot reacciona al mensaje con un solo emoji elegido al azar entre 😆, 😂, 🤣, 😹 y 🐔. Solo puede haber un combate a la vez por canal.
 
 Cada rival puede esquivar una vez por pelea. Cada esquiva tiene un 50 % de probabilidad de preparar un contraataque para el próximo turno. Si el contraataque acierta, suma 4 puntos de daño al golpe.
 
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
 
-Desde esta actualización, cada KO anunciado se guarda con su fecha, ganador y perdedor en la colección `bot.deathbattle_history` de MongoDB. Las estadísticas abarcan los canales del mismo servidor; en mensajes privados solo cuentan las peleas de esa conversación. No se incluyen peleas anteriores a la actualización ni combates interrumpidos antes del KO.
+Cada victoria anunciada por KO o huida se guarda con su fecha, ganador y perdedor en la colección `bot.deathbattle_history` de MongoDB. Las estadísticas abarcan los canales del mismo servidor; en mensajes privados solo cuentan las peleas de esa conversación. No se incluyen peleas anteriores a la incorporación del historial ni combates interrumpidos antes del resultado.
 
 ## Instalación en un VPS con Docker Compose
 

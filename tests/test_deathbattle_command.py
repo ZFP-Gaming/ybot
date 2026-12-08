@@ -1,4 +1,5 @@
 import asyncio
+import random
 import re
 import unittest
 from io import BytesIO
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 from discord.ext import commands
 from PIL import Image
+from deathbattle import Turn, simulate_battle
 
 
 def _dig(document, path):
@@ -58,6 +60,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.bot.deathbattle_history = self.history  # Se inyecta antes de cargar la extensión.
         await self.bot.load_extension('cogs.deathbattle')
         self.bot._connection.user = SimpleNamespace(id=1)
+        # Las pruebas de KO usan un duelo reproducible.
+        self.enterContext(patch('cogs.deathbattle.simulate_battle',
+                                side_effect=lambda: simulate_battle(random.Random(0))))
 
     async def context(self, text, mentions=(), guild=None):
         message = SimpleNamespace(content=text, mentions=mentions, guild=guild, attachments=[],
@@ -218,6 +223,27 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(document['winner'], {'key': keys[winner_name], 'name': winner_name})
         self.assertEqual(document['loser'], {'key': keys[loser_name], 'name': loser_name})
         self.assertEqual(self.history.documents[500], document)
+        ctx.send.return_value.add_reaction.assert_not_awaited()
+
+    async def test_huida_anuncia_y_registra_al_ganador_con_una_reaccion(self):
+        ctx = await self.context('y pelea Luna Sol')
+        turn = Turn(1, (10, 32), 12, '{a} golpea a {d}', defender_fled=True)
+        with patch('cogs.deathbattle.simulate_battle', return_value=[turn]), \
+             patch('cogs.deathbattle.random.choice', side_effect=lambda pool: pool[-1]) as choose, \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        message = ctx.send.return_value
+        final = message.edit.await_args.kwargs['embed']
+        self.assertIn('Sol', final.title)
+        self.assertIn('Luna huye', final.description)
+        self.assertEqual([f.value for f in final.fields], ['10/100 PV', '32/100 PV'])
+        self.assertEqual(self.history.documents[500]['winner']['key'], 'name:sol')
+        self.assertEqual(self.history.documents[500]['loser']['key'], 'name:luna')
+        pool, = choose.call_args.args
+        self.assertCountEqual(pool, ('😆', '😂', '🤣', '😹', '🐔'))
+        message.add_reaction.assert_awaited_once_with(pool[-1])
 
     async def test_ko_persiste_con_scope_de_guild(self):
         avatar = Mock()

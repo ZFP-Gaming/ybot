@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 import re
 from datetime import datetime, timezone
 
@@ -103,7 +104,7 @@ class DeathBattle(commands.Cog):
         for number, turn in enumerate(simulate_battle(), 1):
             await asyncio.sleep(2)
             text = turn.narrate(labels)
-            if 0 in turn.hp:
+            if 0 in turn.hp or turn.defender_fled:
                 title = f'🏆 ¡Victoria de {labels[turn.attacker]}!'
                 embed = scoreboard(labels, turn.hp, title, f'Turno {number} · {text}')
                 final_card = await asyncio.to_thread(render_battle_card, names, avatars, loser=1 - turn.attacker)
@@ -112,6 +113,11 @@ class DeathBattle(commands.Cog):
                     embed.set_image(url=f'attachment://{poster.filename}')
                     await message.edit(embed=embed, attachments=[poster])
                 await self.record_result(ctx, fighters, turn.attacker)
+                if turn.defender_fled:
+                    try:
+                        await message.add_reaction(random.choice(('😆', '😂', '🤣', '😹', '🐔')))
+                    except discord.HTTPException:
+                        logger.warning('No pude añadir la reacción de huida a la pelea %s', ctx.message.id)
                 return
             await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
 

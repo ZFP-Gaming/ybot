@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Motor puro de DeathBattle: simulación por turnos hasta KO.
+"""Motor puro de DeathBattle: simulación por turnos hasta KO o huida.
 
 Sin dependencias externas. API pública:
     MAX_HP, simulate_battle(rng=None) -> iterable de turnos.
@@ -7,6 +7,7 @@ Sin dependencias externas. API pública:
 Cada turno expone:
     attacker (0/1), hp (tupla de vida restante por índice),
     damage (daño efectivo, exactamente igual a la vida perdida)
+    defender_fled (indica si el defensor huyó tras el golpe)
     y narrate(names) -> frase breve en español.
 """
 
@@ -14,6 +15,7 @@ import random
 
 MAX_HP = 100
 _COUNTER_BONUS = 4
+_FLEE_CHANCE = 0.01
 
 # (plantilla, daño_min, daño_max) — todas ofensivas, incl. objetos.
 _ACTIONS = [
@@ -39,13 +41,14 @@ _DODGES = [
 class Turn:
     """Un turno de combate."""
 
-    __slots__ = ("attacker", "hp", "damage", "_text")
+    __slots__ = ("attacker", "hp", "damage", "_text", "defender_fled")
 
-    def __init__(self, attacker, hp, damage, text):
+    def __init__(self, attacker, hp, damage, text, *, defender_fled=False):
         self.attacker = attacker
         self.hp = tuple(hp)
         self.damage = damage
         self._text = text
+        self.defender_fled = defender_fled
 
     def narrate(self, names):
         """Devuelve una frase breve en español con nombres, acción y daño."""
@@ -53,7 +56,10 @@ class Turn:
         base = self._text.format(a=a, d=d)
         if self.damage == 0:
             return base + " (sin daño)"
-        return "{} ({} pv de daño)".format(base, self.damage)
+        hit = "{} ({} pv de daño)".format(base, self.damage)
+        if self.defender_fled:
+            return f"{hit}. ¡{d} huye de la arena!"
+        return hit
 
 
 def _pick(rng, seq):
@@ -61,7 +67,7 @@ def _pick(rng, seq):
 
 
 def simulate_battle(rng=None):
-    """Simula una batalla alternando turnos hasta KO real.
+    """Simula una batalla alternando turnos hasta KO o huida.
 
     rng: generador con .randrange/.random (compatible con random.Random).
     Cada luchador puede esquivar como máximo una vez y, al hacerlo, puede preparar un contraataque.
@@ -92,6 +98,9 @@ def simulate_battle(rng=None):
             hp[defender] -= damage
         if counterattack:
             text = "¡Contraataque! " + text
-        yield Turn(attacker, hp, damage, text)
+        defender_fled = not evaded and 0 < hp[defender] <= 10 and rng.random() < _FLEE_CHANCE
+        yield Turn(attacker, hp, damage, text, defender_fled=defender_fled)
+        if defender_fled:
+            return
         counterattack = next_counterattack
         current = defender
