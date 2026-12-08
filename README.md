@@ -1,5 +1,11 @@
 # Ybot
 
+## Mencionar desde un canal privado
+
+Desde tu canal privado del servidor, escribe `y echo Hola @martina, ¿vienes?`. El bot busca el **nombre de usuario** en el servidor y publica el mensaje con la mención en `#general`. No hace falta seleccionar a la persona en el autocompletado ni darle acceso al canal privado. `y habla` sigue funcionando igual que `y echo`; sustituye `y` si configuraste otro prefijo.
+
+Si el nombre no coincide con una cuenta o hay varias coincidencias, se publica como texto. También puedes usar `<@ID_DE_USUARIO>` con el ID numérico. El bot no notifica a roles ni a `@everyone` o `@here` con este comando.
+
 ## Instalación en un VPS con Docker Compose
 
 Configura `.env` en la carpeta del proyecto y limita sus permisos con `chmod 600 .env`. Usa `MONGO_URL` para la URI de MongoDB Atlas; la base del bot se llama `bot`. Autoriza la IP de salida del VPS en la lista de acceso del proyecto de Atlas. No subas `.env` al repositorio.

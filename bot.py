@@ -36,6 +36,7 @@ from PIL import Image, ImageDraw, ImageFont
 from io import BytesIO
 from bs4 import BeautifulSoup
 from faker import Faker
+from echo_mentions import resolve_user_mentions
 
 
 load_dotenv()
@@ -520,11 +521,12 @@ async def karma_ranking(ctx):
     embed.add_field(name='Ranking de karma', value=ranking, inline=False)
     await ctx.send(embed=embed)
 
-@bot.command(name='habla')
+@bot.command(name='habla', aliases=['echo'])
 async def say(ctx, *, message):
     logger.info(f'{ctx.message.author.name} >> {ctx.message.content}')
     channel = discord.utils.get(ctx.guild.text_channels, name='general')
-    await channel.send(message)
+    message = resolve_user_mentions(message, ctx.guild.members)
+    await channel.send(message, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
 
 @bot.command(name='horoscopo')
 async def fortune(ctx, sign):

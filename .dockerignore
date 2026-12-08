@@ -1,6 +1,7 @@
 # Allowlist build context: only what the bot needs to run is sent to the daemon.
 *
 !bot.py
+!echo_mentions.py
 !cogs/
 !requirements.txt
 !champions.json
