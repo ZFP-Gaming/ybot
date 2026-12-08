@@ -1,4 +1,5 @@
 import asyncio
+import re
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -7,21 +8,81 @@ import discord
 from discord.ext import commands
 
 
+def _dig(document, path):
+    """Recorre rutas punteadas ('winner.key') sobre documentos anidados."""
+    value = document
+    for part in path.split('.'):
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    return value
+
+
+class FakeHistoryCollection:
+    """Doble en memoria de la colección Mongo del historial de Death Battle.
+
+    Reproduce la forma de uso acordada:
+    - update_one({'_id': ...}, {'$setOnInsert': document}, upsert=True)
+    - count_documents({'scope': ..., 'winner.key'|'loser.key': ...})
+    """
+
+    def __init__(self):
+        self.documents = {}
+        self.updates = []
+        self.queries = []
+
+    def update_one(self, filter, update, upsert=False):
+        self.updates.append((dict(filter), update, upsert))
+        doc_id = filter['_id']
+        inserted = doc_id not in self.documents
+        if inserted and upsert:
+            self.documents[doc_id] = dict(update['$setOnInsert'])
+        return SimpleNamespace(matched_count=0 if inserted else 1,
+                               upserted_id=doc_id if inserted else None)
+
+    def count_documents(self, filter):
+        self.queries.append(dict(filter))
+        return sum(1 for document in self.documents.values()
+                   if all(_dig(document, key) == expected
+                          for key, expected in filter.items()))
+
+
 class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.bot = commands.Bot(command_prefix='y ', intents=discord.Intents.none())
         await self.bot.__aenter__()
         self.addAsyncCleanup(self.bot.close)
+        self.history = FakeHistoryCollection()
+        self.bot.deathbattle_history = self.history  # Se inyecta antes de cargar la extensión.
         await self.bot.load_extension('cogs.deathbattle')
         self.bot._connection.user = SimpleNamespace(id=1)
 
-    async def context(self, text, mentions=()):
-        message = SimpleNamespace(content=text, mentions=mentions, guild=None, attachments=[],
-                                  author=SimpleNamespace(id=42), channel=SimpleNamespace(id=7),
-                                  _state=self.bot._connection)
+    async def context(self, text, mentions=(), guild=None):
+        message = SimpleNamespace(content=text, mentions=mentions, guild=guild, attachments=[],
+                                  id=500, author=SimpleNamespace(id=42, display_name='Ernesto'),
+                                  channel=SimpleNamespace(id=7), _state=self.bot._connection)
         ctx = await self.bot.get_context(message)
         ctx.send = AsyncMock()
         return ctx
+
+    def sent_text(self, ctx):
+        call = ctx.send.call_args
+        return call.args[0] if call.args else call.kwargs.get('content', '')
+
+    def record_fight(self, doc_id, scope, winner_key, loser_key,
+                     winner_name='Ganador', loser_name='Perdedor'):
+        self.history.documents[doc_id] = {
+            'scope': scope,
+            'winner': {'key': winner_key, 'name': winner_name},
+            'loser': {'key': loser_key, 'name': loser_name},
+            'finished_at': '2026-12-08T00:00:00',
+        }
+
+    def assert_winrate(self, text, wins, losses):
+        expected = f'{100 * wins / (wins + losses):.1f}'
+        self.assertRegex(text, rf'{re.escape(expected)}\s*%')
+        self.assertRegex(text, rf'\b{wins}\b')
+        self.assertRegex(text, rf'\b{losses}\b')
 
     async def test_duelo_narrado_con_mencion_y_nombre_entre_comillas(self):
         avatar = Mock()
@@ -58,6 +119,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
                 ctx.send.assert_awaited_once()
                 self.assertTrue(ctx.send.call_args.args[0])
                 self.assertNotIn('file', ctx.send.call_args.kwargs)
+        self.assertEqual(self.history.updates, [])
 
     async def test_canal_ocupado_se_libera_aun_si_se_borra_el_mensaje(self):
         ctx = await self.context('y battle A B')
@@ -83,3 +145,112 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
                     await active
             await other.command.invoke(other)
             other.send.return_value.edit.assert_awaited()
+
+    async def test_ko_persiste_ganador_anunciado_en_dm(self):
+        avatar = Mock()
+        avatar.replace.return_value.read = AsyncMock(return_value=b'')
+        member = SimpleNamespace(id=123, display_name='Friday', display_avatar=avatar)
+        ctx = await self.context('y deathbattle "Mago Lunar" <@!123>', [member])
+        edits = AsyncMock()
+        ctx.send.return_value.edit = edits
+        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+
+        self.assertEqual(len(self.history.updates), 1)
+        filter, update, upsert = self.history.updates[0]
+        self.assertEqual(filter, {'_id': 500})
+        self.assertTrue(upsert)
+        document = update['$setOnInsert']
+        self.assertEqual(document['scope'], 'dm:7')
+        self.assertIn('finished_at', document)
+
+        final = edits.await_args_list[-1].kwargs['embed']
+        winner_name, = [f.name for f in final.fields if f.value != '0/100 PV']
+        loser_name, = [f.name for f in final.fields if f.value == '0/100 PV']
+        self.assertIn(winner_name, final.title)
+        keys = {'Mago Lunar': 'name:mago lunar', 'Friday': 'user:123'}
+        self.assertEqual(document['winner'], {'key': keys[winner_name], 'name': winner_name})
+        self.assertEqual(document['loser'], {'key': keys[loser_name], 'name': loser_name})
+        self.assertEqual(self.history.documents[500], document)
+
+    async def test_ko_persiste_con_scope_de_guild(self):
+        avatar = Mock()
+        avatar.replace.return_value.read = AsyncMock(return_value=b'')
+        member = SimpleNamespace(id=123, display_name='Friday', display_avatar=avatar)
+        guild = SimpleNamespace(id=99)
+        ctx = await self.context('y deathbattle "Mago Lunar" <@!123>', [member], guild=guild)
+        ctx.send.return_value.edit = AsyncMock()
+        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+
+        self.assertEqual(len(self.history.updates), 1)
+        document = self.history.updates[0][1]['$setOnInsert']
+        self.assertEqual(document['scope'], 'guild:99')
+
+    async def test_combate_interrumpido_no_registra_historial(self):
+        ctx = await self.context('y battle A B')
+
+        async def edit(**kwargs):
+            raise RuntimeError('mensaje eliminado')
+
+        ctx.send.return_value.edit = edit
+        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            with self.assertRaises(commands.CommandInvokeError):
+                await ctx.command.invoke(ctx)
+        self.assertEqual(self.history.updates, [])
+        self.assertEqual(self.history.documents, {})
+
+    async def test_winrate_del_autor_con_conteos_mixtos(self):
+        for number in range(2):
+            self.record_fight(f'w{number}', 'dm:7', 'user:42', 'user:123')
+        for number in range(8):
+            self.record_fight(f'l{number}', 'dm:7', 'user:123', 'user:42')
+
+        ctx = await self.context('y winrate')
+        await self.bot.get_command('winrate').invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        self.assert_winrate(self.sent_text(ctx), wins=2, losses=8)
+
+    async def test_winrate_por_mencion(self):
+        self.record_fight('a', 'dm:7', 'user:123', 'user:42', winner_name='Friday')
+        member = SimpleNamespace(id=123, display_name='Friday')
+        ctx = await self.context('y winrate <@!123>', [member])
+        await self.bot.get_command('winrate').invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        self.assert_winrate(self.sent_text(ctx), wins=1, losses=0)
+
+    async def test_winrate_por_nombre_entre_comillas(self):
+        self.record_fight('a', 'dm:7', 'name:mago lunar', 'user:42', winner_name='Mago Lunar')
+        self.record_fight('b', 'dm:7', 'user:42', 'name:mago lunar', loser_name='Mago Lunar')
+
+        ctx = await self.context('y winrate "Mago Lunar"')
+        await self.bot.get_command('winrate').invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        self.assert_winrate(self.sent_text(ctx), wins=1, losses=1)
+
+    async def test_winrate_aisla_por_scope(self):
+        for number in range(5):
+            self.record_fight(f'g{number}', 'guild:99', 'user:42', 'user:123')
+        self.record_fight('d0', 'dm:7', 'user:42', 'user:123')
+
+        guild_ctx = await self.context('y winrate', guild=SimpleNamespace(id=99))
+        await self.bot.get_command('winrate').invoke(guild_ctx)
+        self.assert_winrate(self.sent_text(guild_ctx), wins=5, losses=0)
+
+        dm_ctx = await self.context('y winrate')
+        dm_ctx.send = AsyncMock()
+        await self.bot.get_command('winrate').invoke(dm_ctx)
+        dm_ctx.send.assert_awaited_once()
+        self.assert_winrate(self.sent_text(dm_ctx), wins=1, losses=0)
+
+    async def test_winrate_sin_peleas_avisa(self):
+        ctx = await self.context('y winrate')
+        await self.bot.get_command('winrate').invoke(ctx)
+
+        ctx.send.assert_awaited_once()
+        text = self.sent_text(ctx)
+        self.assertTrue(text)
+        self.assertNotRegex(text, r'\d+\.\d\s*%')

@@ -1,11 +1,28 @@
 import asyncio
+import logging
 import re
+from datetime import datetime, timezone
 
 import discord
 from discord.ext import commands
+from pymongo.errors import PyMongoError
 
 from battle_card import render_battle_card
 from deathbattle import MAX_HP, simulate_battle
+
+logger = logging.getLogger(__name__)
+
+
+def battle_scope(ctx):
+    return f'guild:{ctx.guild.id}' if ctx.guild is not None else f'dm:{ctx.channel.id}'
+
+
+def fighter_key(name, member):
+    return f'user:{member.id}' if member is not None else f'name:{name.casefold()}'
+
+
+def display_text(name):
+    return discord.utils.escape_mentions(discord.utils.escape_markdown(name, ignore_links=False))
 
 
 def resolve_fighter(argument, mentions):
@@ -43,7 +60,15 @@ def usage(ctx):
             f'`{ctx.prefix}battle "Mago Lunar" Dragón`. Pon entre comillas los nombres con espacios.')
 
 
+def winrate_usage(ctx):
+    return (f'Uso: `{ctx.prefix}winrate`, `{ctx.prefix}winrate @usuario` o '
+            f'`{ctx.prefix}winrate "Mago Lunar"`.')
+
+
 class DeathBattle(commands.Cog):
+    def __init__(self, history):
+        self.history = history
+
     @commands.command(aliases=['deathbattle', 'pelea'], usage='<rival 1> <rival 2>')
     @commands.max_concurrency(1, per=commands.BucketType.channel, wait=False)
     async def battle(self, ctx, *rivales: str):
@@ -69,8 +94,7 @@ class DeathBattle(commands.Cog):
 
         avatars = await asyncio.gather(*(read_avatar(m) for m in members))
         card = await asyncio.to_thread(render_battle_card, names, avatars)
-        names = tuple(discord.utils.escape_mentions(discord.utils.escape_markdown(n, ignore_links=False))
-                      for n in names)
+        names = tuple(display_text(n) for n in names)
         embed = scoreboard(names, (MAX_HP, MAX_HP), '⚔️ Death Battle', '¡Los dos rivales entran a la arena!')
         with card:
             poster = discord.File(card, filename='deathbattle.png')
@@ -84,6 +108,65 @@ class DeathBattle(commands.Cog):
                 title = f'🏆 ¡Victoria de {names[turn.attacker]}!'
                 text = f'Turno {number} · {text}'
             await message.edit(embed=scoreboard(names, turn.hp, title, text))
+            if 0 in turn.hp:
+                await self.record_result(ctx, fighters, turn.attacker)
+                return
+
+    async def record_result(self, ctx, fighters, winner):
+        participants = [{'key': fighter_key(name, member), 'name': name} for name, member in fighters]
+        result = {
+            'scope': battle_scope(ctx),
+            'finished_at': datetime.now(timezone.utc),
+            'winner': participants[winner],
+            'loser': participants[1 - winner],
+        }
+        try:
+            await asyncio.to_thread(self.history.update_one, {'_id': ctx.message.id},
+                                    {'$setOnInsert': result}, upsert=True)
+        except PyMongoError:
+            logger.exception('Error al guardar la pelea %s', ctx.message.id)
+            await ctx.send('Terminó la pelea, pero no pude confirmar que se guardara el resultado.')
+
+    @commands.command(usage='[@usuario o "personaje"]')
+    async def winrate(self, ctx, *jugador: str):
+        """Muestra el porcentaje de victorias en Death Battle; sin argumentos, consulta tu cuenta."""
+        if len(jugador) > 1:
+            await ctx.send(winrate_usage(ctx))
+            return
+        if jugador:
+            try:
+                name, member = resolve_fighter(jugador[0], ctx.message.mentions)
+            except ValueError as error:
+                await ctx.send(str(error))
+                return
+        else:
+            name, member = ctx.author.display_name, ctx.author
+        scope = battle_scope(ctx)
+        key = fighter_key(name, member)
+        try:
+            wins, losses = await asyncio.gather(*(
+                asyncio.to_thread(self.history.count_documents, {'scope': scope, f'{side}.key': key})
+                for side in ('winner', 'loser')
+            ))
+        except PyMongoError:
+            logger.exception('Error al consultar el historial de Death Battle')
+            await ctx.send('No pude consultar el historial. Intenta de nuevo más tarde.')
+            return
+
+        total = wins + losses
+        if total:
+            text = (f'{display_text(name)}: {100 * wins / total:.1f}% de victorias '
+                    f'(victorias: {wins}, derrotas: {losses}).')
+        else:
+            text = f'{display_text(name)} no tiene peleas registradas aquí.'
+        await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
+
+    @winrate.error
+    async def winrate_error(self, ctx, error):
+        if isinstance(error, commands.ArgumentParsingError):
+            await ctx.send(winrate_usage(ctx))
+        else:
+            raise error
 
     @battle.error
     async def battle_error(self, ctx, error):
@@ -96,4 +179,4 @@ class DeathBattle(commands.Cog):
 
 
 async def setup(bot):
-    await bot.add_cog(DeathBattle())
+    await bot.add_cog(DeathBattle(bot.deathbattle_history))
