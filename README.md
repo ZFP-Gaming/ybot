@@ -6,6 +6,12 @@ Desde tu canal privado del servidor, escribe `y echo Hola @martina, ¿vienes?`. 
 
 Si el nombre no coincide con una cuenta o hay varias coincidencias, se publica como texto. También puedes usar `<@ID_DE_USUARIO>` con el ID numérico. El bot no notifica a roles ni a `@everyone` o `@here` con este comando.
 
+## Death Battle
+
+Escribe `y pelea @Martina @Leo` para enfrentar a dos usuarios (también pueden ser bots), o `y pelea "Mago Lunar" Dragón` para enfrentar personajes. `battle` y `deathbattle` funcionan igual. Puedes mezclar una mención y un nombre. Sustituye `y` por el prefijo configurado y pon entre comillas los nombres con espacios.
+
+Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares o iniciales, y el bot actualiza el mismo mensaje en cada turno con la jugada, el daño y la vida restante. Gana quien deje al rival en cero. Solo puede haber un combate a la vez por canal.
+
 ## Instalación en un VPS con Docker Compose
 
 Configura `.env` en la carpeta del proyecto y limita sus permisos con `chmod 600 .env`. Usa `MONGO_URL` para la URI de MongoDB Atlas; la base del bot se llama `bot`. Autoriza la IP de salida del VPS en la lista de acceso del proyecto de Atlas. No subas `.env` al repositorio.
