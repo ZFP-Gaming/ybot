@@ -41,7 +41,7 @@ def resolve_fighter(argument, mentions):
 async def read_avatar(member):
     if member is not None:
         try:
-            return await member.display_avatar.replace(size=256, format='png').read()
+            return await member.display_avatar.replace(size=512, format='png').read()
         except discord.HTTPException:
             pass  # La cartelera usa iniciales cuando el avatar no está disponible.
     return None
@@ -94,23 +94,26 @@ class DeathBattle(commands.Cog):
 
         avatars = await asyncio.gather(*(read_avatar(m) for m in members))
         card = await asyncio.to_thread(render_battle_card, names, avatars)
-        names = tuple(display_text(n) for n in names)
-        embed = scoreboard(names, (MAX_HP, MAX_HP), '⚔️ Death Battle', '¡Los dos rivales entran a la arena!')
+        labels = tuple(display_text(n) for n in names)
+        embed = scoreboard(labels, (MAX_HP, MAX_HP), '⚔️ Death Battle', '¡Los dos rivales entran a la arena!')
         with card:
             poster = discord.File(card, filename='deathbattle.png')
             message = await ctx.send(embed=embed, file=poster, allowed_mentions=discord.AllowedMentions.none())
 
         for number, turn in enumerate(simulate_battle(), 1):
             await asyncio.sleep(2)
-            title = f'⚔️ Turno {number}'
-            text = turn.narrate(names)
+            text = turn.narrate(labels)
             if 0 in turn.hp:
-                title = f'🏆 ¡Victoria de {names[turn.attacker]}!'
-                text = f'Turno {number} · {text}'
-            await message.edit(embed=scoreboard(names, turn.hp, title, text))
-            if 0 in turn.hp:
+                title = f'🏆 ¡Victoria de {labels[turn.attacker]}!'
+                embed = scoreboard(labels, turn.hp, title, f'Turno {number} · {text}')
+                final_card = await asyncio.to_thread(render_battle_card, names, avatars, loser=1 - turn.attacker)
+                with final_card:
+                    poster = discord.File(final_card, filename='deathbattle-final.png')
+                    embed.set_image(url=f'attachment://{poster.filename}')
+                    await message.edit(embed=embed, attachments=[poster])
                 await self.record_result(ctx, fighters, turn.attacker)
                 return
+            await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
 
     async def record_result(self, ctx, fighters, winner):
         participants = [{'key': fighter_key(name, member), 'name': name} for name, member in fighters]

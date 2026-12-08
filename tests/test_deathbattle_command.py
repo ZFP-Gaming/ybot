@@ -1,11 +1,13 @@
 import asyncio
 import re
 import unittest
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 from discord.ext import commands
+from PIL import Image
 
 
 def _dig(document, path):
@@ -110,6 +112,50 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         winner, = [f.name for f in turns[-1].fields if f.value != '0/100 PV']
         self.assertIn(winner, turns[-1].title)
         self.assertIn(f'Turno {len(turns)}', turns[-1].description)
+
+    async def test_reemplaza_la_card_de_las_dos_menciones_al_ko(self):
+        members = []
+        colors = [(200, 20, 50), (20, 100, 200)]
+        for user_id, color in enumerate(colors, 10):
+            data = BytesIO()
+            Image.new('RGB', (32, 32), color).save(data, 'PNG')
+            avatar = Mock()
+            avatar.replace.return_value.read = AsyncMock(return_value=data.getvalue())
+            members.append(SimpleNamespace(id=user_id, display_name=f'Rival_{user_id}', display_avatar=avatar))
+        ctx = await self.context('y battle <@10> <@11>', mentions=members[::-1])
+        uploads = []
+
+        def capture(poster, embed):
+            self.assertEqual(embed.image.url, f'attachment://{poster.filename}')
+            with Image.open(poster.fp) as image:
+                uploads.append([image.getpixel((250, 300)), image.getpixel((900, 300))])
+
+        async def edit(*, embed, attachments=None):
+            if '0/100 PV' in [field.value for field in embed.fields]:
+                self.assertEqual(len(attachments or []), 1)
+                capture(attachments[0], embed)
+            else:
+                self.assertIsNone(attachments)
+
+        message = SimpleNamespace(edit=AsyncMock(side_effect=edit))
+
+        async def send(*, file, embed, allowed_mentions):
+            capture(file, embed)
+            return message
+
+        ctx.send.side_effect = send
+        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+        ctx.send.assert_awaited_once()
+        for member in members:
+            member.display_avatar.replace.return_value.read.assert_awaited_once()
+        initial, final = uploads
+        self.assertEqual(initial, colors)
+        for i, field in enumerate(message.edit.await_args.kwargs['embed'].fields):
+            if field.value == '0/100 PV':
+                self.assertEqual(len(set(final[i])), 1)
+            else:
+                self.assertEqual(final[i], colors[i])
 
     async def test_entradas_invalidas_no_inician_combate(self):
         for args in ('', 'Solo', 'Un Nombre Dragón', 'Luna luna', '<@123> Dragón'):

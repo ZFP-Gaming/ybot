@@ -9,6 +9,24 @@ from battle_card import _fit_name, render_battle_card
 
 
 class TestBattleCard(unittest.TestCase):
+    def test_solo_el_retrato_derrotado_pasa_a_gris(self):
+        colors = [(210, 40, 70), (30, 140, 220)]
+        avatars = []
+        for color in colors:
+            avatar = BytesIO()
+            Image.new("RGB", (32, 32), color).save(avatar, "PNG")
+            avatars.append(avatar.getvalue())
+        for loser in (None, 0, 1):
+            with self.subTest(loser=loser):
+                card = render_battle_card(("A", "B"), avatars, loser=loser)
+                with Image.open(card) as image:
+                    for side, point in enumerate(((250, 300), (900, 300))):
+                        expected = colors[side]
+                        if side == loser:
+                            gray = Image.new("RGB", (1, 1), expected).convert("L").getpixel((0, 0))
+                            expected = (gray,) * 3
+                        self.assertEqual(image.getpixel(point), expected)
+
     def test_png_rebobinado_con_retratos_y_nombre_extenso(self):
         avatar = BytesIO()
         Image.new("RGB", (40, 60), "red").save(avatar, "PNG")
