@@ -13,7 +13,6 @@ import urllib.request
 import shutil
 import praw
 import matplotlib.pyplot as plt
-import nest_asyncio
 import redis
 import asyncio
 import glob
@@ -38,7 +37,6 @@ from io import BytesIO
 from bs4 import BeautifulSoup
 from faker import Faker
 
-nest_asyncio.apply()
 
 load_dotenv()
 KARMA_COOLDOWN = 30
@@ -113,7 +111,7 @@ async def load_extensions():
 async def main():
     async with bot:
         await load_extensions()
-        await bot.run(TOKEN)
+        await bot.start(TOKEN)
 
 logger = logging.getLogger('discord')
 
@@ -364,6 +362,7 @@ async def on_member_join(member):
 
 @bot.event
 async def on_ready():
+    logger.info('Ybot conectado a Discord')
     viendo = [
         i18n.t('base.statuses.a'),
         i18n.t('base.statuses.b'),
