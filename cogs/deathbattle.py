@@ -57,8 +57,9 @@ def scoreboard(names, hp, title, narration):
 
 
 def usage(ctx):
-    return (f'Uso: `{ctx.prefix}battle @usuario1 @usuario2` o '
-            f'`{ctx.prefix}battle "Mago Lunar" Dragón`. Pon entre comillas los nombres con espacios.')
+    return (f'Usa `{ctx.prefix}pelea @usuario` para desafiarlo, o elige dos rivales: '
+            f'`{ctx.prefix}pelea @usuario1 @usuario2` o `{ctx.prefix}pelea "Mago Lunar" Dragón`. '
+            'Pon entre comillas los nombres con espacios.')
 
 
 def winrate_usage(ctx):
@@ -70,11 +71,11 @@ class DeathBattle(commands.Cog):
     def __init__(self, history):
         self.history = history
 
-    @commands.command(aliases=['deathbattle', 'pelea'], usage='<rival 1> <rival 2>')
+    @commands.command(aliases=['deathbattle', 'pelea'], usage='@usuario | <rival 1> <rival 2>')
     @commands.max_concurrency(1, per=commands.BucketType.channel, wait=False)
     async def battle(self, ctx, *rivales: str):
-        """Narra un duelo por turnos entre dos usuarios o personajes."""
-        if len(rivales) != 2:
+        """Desafía a un usuario mencionado o enfrenta a dos rivales por turnos."""
+        if len(rivales) not in (1, 2):
             await ctx.send(usage(ctx))
             return
         try:
@@ -82,6 +83,12 @@ class DeathBattle(commands.Cog):
         except ValueError as error:
             await ctx.send(str(error))
             return
+
+        if len(fighters) == 1:
+            if fighters[0][1] is None:
+                await ctx.send(usage(ctx))
+                return
+            fighters.insert(0, (ctx.author.display_name, ctx.author))
 
         names, members = zip(*fighters)
         if all(members) and members[0].id == members[1].id:

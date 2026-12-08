@@ -208,8 +208,26 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertEqual(final[i], colors[i])
 
+    async def test_una_mencion_enfrenta_al_autor_con_el_usuario_mencionado(self):
+        rival = SimpleNamespace(id=123, display_name='Martina')
+        ctx = await self.context('y pelea <@123>', [rival])
+        with patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+
+        fields = ctx.send.call_args.kwargs['embed'].fields
+        self.assertEqual([field.name for field in fields], ['Ernesto', 'Martina'])
+        result = self.history.documents[ctx.message.id]
+        self.assertEqual({result['winner']['key'], result['loser']['key']}, {'user:42', 'user:123'})
+
+    async def test_una_automencion_no_inicia_combate(self):
+        ctx = await self.context('y pelea <@!42>', [SimpleNamespace(id=42, display_name='Ernesto')])
+        await ctx.command.invoke(ctx)
+        ctx.send.assert_awaited_once_with('Elige dos rivales distintos.')
+        self.assertEqual(self.history.updates, [])
+
     async def test_entradas_invalidas_no_inician_combate(self):
-        for args in ('', 'Solo', 'Un Nombre Dragón', 'Luna luna', '<@123> Dragón'):
+        for args in ('', 'Solo', '<@123>', 'Un Nombre Dragón', 'Luna luna', '<@123> Dragón'):
             with self.subTest(args=args):
                 ctx = await self.context(f'y battle {args}')
                 await ctx.command.invoke(ctx)
