@@ -17,6 +17,14 @@ docker compose up -d --build
 
 ## Efectos de sonido
 
+### Conexión automática con `ficha`
+
+`y ficha` activa o desactiva la conexión automática **para ti** en ese servidor. También puedes usar `y ficha activar`, `y ficha desactivar` o `y ficha estado`. La preferencia se guarda en tu rol `ficha`.
+
+Con el rol activo, cuando entras a voz desde fuera y el bot no está conectado, intenta unirse a tu canal. No abandona otro canal para seguirte. Desactivarlo evita futuras conexiones por tu entrada; no expulsa al bot ni deshabilita comandos manuales como `y s hola`.
+
+### Archivos de sonido
+
 La carpeta de efectos de sonido vive en el host y se monta en el contenedor con lectura/escritura, para que el bot pueda descargar efectos nuevos en ejecución. Define en `.env` la ruta del host con `SOUND_EFFECTS_DIR` (por defecto `/home/sound_effects`, la ruta del VPS):
 
 ```
