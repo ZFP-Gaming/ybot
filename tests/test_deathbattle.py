@@ -102,11 +102,12 @@ class TestInvariantes(unittest.TestCase):
     def test_contraataque_tras_esquivar_dura_un_turno_y_puede_esquivarse(self):
         names = ("Aldric", "Vex")
         # Tras cada esquiva se sortea si el defensor prepara un contraataque.
+        # El reactor (B, que no abrió) suma +8 PV en su primera acción ofensiva.
         for tiradas, danos, turnos_con_anuncio in [
-            ([0.0, 0.49, 0.9, 0.9], [0, 16, 12, 12], [1, 2]),
-            ([0.0, 0.50, 0.9, 0.9], [0, 12, 12, 12], []),
-            ([0.0, 0.49, 0.0, 0.49], [0, 0, 16, 12], [1, 2, 3]),
-            ([0.0, 0.49, 0.0, 0.50], [0, 0, 12, 12], [1, 2]),
+            ([0.0, 0.49, 0.9, 0.9], [0, 24, 12, 12], [1, 2]),
+            ([0.0, 0.50, 0.9, 0.9], [0, 20, 12, 12], []),
+            ([0.0, 0.49, 0.0, 0.49], [0, 0, 16, 20], [1, 2, 3]),
+            ([0.0, 0.49, 0.0, 0.50], [0, 0, 12, 20], [1, 2]),
         ]:
             with self.subTest(tiradas=tiradas):
                 rng = Mock()
@@ -145,6 +146,51 @@ class TestInvariantes(unittest.TestCase):
         b = self._run(99)
         self.assertEqual([t.hp for t in a], [t.hp for t in b])
         self.assertEqual([t.damage for t in a], [t.damage for t in b])
+
+
+class TestCalibracion(unittest.TestCase):
+    """Ventaja de reacción: P(gana quien abre) ≈ 50%, sin sesgo por posición."""
+
+    N = 20000
+
+    @staticmethod
+    def _ganador(turns):
+        return turns[-1].attacker  # gana quien da el golpe final (KO o huida)
+
+    def test_equidad_en_muestra_amplia(self):
+        """Un solo recorrido de N peleas: P(gana quien abre) y P(gana el
+        luchador 0) ambas en [49%, 51%]."""
+        victorias_opener = 0
+        victorias_0 = 0
+        for seed in range(self.N):
+            turns = list(simulate_battle(random.Random(seed)))
+            if self._ganador(turns) == turns[0].attacker:
+                victorias_opener += 1
+            if self._ganador(turns) == 0:
+                victorias_0 += 1
+        p_opener = victorias_opener / self.N
+        p_0 = victorias_0 / self.N
+        self.assertLessEqual(p_opener, 0.51,
+                             "ventaja del que abre demasiado alta: %.4f" % p_opener)
+        self.assertGreaterEqual(p_opener, 0.49,
+                                "ventaja del que abre demasiado baja: %.4f" % p_opener)
+        self.assertLessEqual(p_0, 0.51,
+                             "sesgo hacia el luchador 0 demasiado alto: %.4f" % p_0)
+        self.assertGreaterEqual(p_0, 0.49,
+                                "sesgo contra el luchador 0 demasiado alto: %.4f" % p_0)
+
+    def test_bonus_reaccion_una_vez_y_solo_para_el_reactor(self):
+        # El que no abrió suma +8 PV en su primera acción ofensiva. El bonus
+        # se retiene hasta el primer acierto: si ese golpe es esquivado, no se
+        # consume y se aplica al siguiente (ver [0, 0, 16, 20] en el test de
+        # contraataque, donde B lo cobra en su segundo intento).
+        rng = Mock()
+        rng.random = Mock(return_value=0.9)  # nunca esquiva ni huye
+        rng.randrange.side_effect = lambda start, stop=None: 0 if stop is None else start
+        turns = [t for t in simulate_battle(rng)][:4]
+        # A abre (randrange(2) -> 0); B reacciona con 12+8=20 en su primer golpe.
+        self.assertEqual([t.attacker for t in turns], [0, 1, 0, 1])
+        self.assertEqual([t.damage for t in turns], [12, 20, 12, 12])
 
 
 if __name__ == "__main__":

@@ -12,6 +12,8 @@ Escribe `y pelea @Martina` para desafiar a Martina tú mismo. Para enfrentar a o
 
 Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares o iniciales, y el bot actualiza el mismo mensaje en cada turno con la jugada, el daño y la vida restante. Gana quien deje al rival en cero o lo haga huir. Si un golpe deja a un rival con entre 1 y 10 PV, tiene un 1 % de probabilidad de huir. En ese caso, el bot reacciona al mensaje con un solo emoji elegido al azar entre 😆, 😂, 🤣, 😹 y 🐔. Solo puede haber un combate a la vez por canal.
 
+Se sortea quién ataca primero. Para compensar esa ventaja, quien juega segundo suma **8 puntos de daño al primer golpe que acierta**. Si se lo esquivan, conserva el bono hasta acertar. Es una ventaja de un solo golpe, independiente del nivel y del historial.
+
 Cada rival puede esquivar una vez por pelea. Cada esquiva tiene un 50 % de probabilidad de preparar un contraataque para el próximo turno. Si el contraataque acierta, suma 4 puntos de daño al golpe.
 
 Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. Si tu rival se quita las pesas de los tobillos, no esperes a que toquen el suelo.

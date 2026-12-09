@@ -15,6 +15,10 @@ import random
 
 MAX_HP = 100
 _COUNTER_BONUS = 4
+# Ventaja de reacción: el luchador que NO abrió golpea con +8 PV en su
+# primera acción ofensiva. Compensa el turno extra del que abre y deja
+# P(gana quien abre) ≈ 50% (calibrado por simulación, 49-51%).
+_REACT_BONUS = 8
 _FLEE_CHANCE = 0.01
 
 # (plantilla, daño_min, daño_max) — todas ofensivas, incl. objetos.
@@ -103,6 +107,8 @@ def simulate_battle(rng=None):
 
     rng: generador con .randrange/.random (compatible con random.Random).
     Cada luchador puede esquivar como máximo una vez y, al hacerlo, puede preparar un contraataque.
+    El luchador que no abrió obtiene un bonus único de daño (_REACT_BONUS) en su
+    primera acción ofensiva, para compensar la ventaja de iniciativa.
     """
     if rng is None:
         rng = random
@@ -110,6 +116,8 @@ def simulate_battle(rng=None):
     dodged = [False, False]  # esquiva usada por luchador
     counterattack = False
     current = rng.randrange(2)  # iniciativa aleatoria
+    reactor = 1 - current  # el que reacciona al primer golpe
+    react_bonus_used = False
     while hp[0] > 0 and hp[1] > 0:
         attacker = current
         defender = 1 - current
@@ -126,6 +134,9 @@ def simulate_battle(rng=None):
             # Acción ofensiva: daño efectivo = vida perdida, sin overkill.
             text, lo, hi = _pick(rng, _ACTIONS)
             bonus = _COUNTER_BONUS if counterattack else 0
+            if not react_bonus_used and attacker == reactor:
+                bonus += _REACT_BONUS
+                react_bonus_used = True
             damage = min(rng.randrange(lo, hi + 1) + bonus, hp[defender])
             hp[defender] -= damage
         if counterattack:
