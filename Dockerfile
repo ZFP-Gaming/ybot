@@ -19,4 +19,16 @@ RUN chown ybot:ybot /app
 
 USER ybot
 
+# Build-time smoke check: real startup up to cog/command registration.
+# No network (--network=none), placeholder creds only for this RUN
+# (praw_check_for_updates=false disables praw's PyPI check),
+# never calls bot.start or Discord.
+RUN --network=none \
+    DISCORD_TOKEN=check \
+    BOT_PREFIX=y \
+    REDDIT_ID=check \
+    REDDIT_SECRET=check \
+    praw_check_for_updates=false \
+    python bot.py --check
+
 CMD ["python", "bot.py"]

@@ -18,6 +18,7 @@ import redis
 import asyncio
 import glob
 import subprocess
+import sys
 import i18n
 import logging
 import replicate
@@ -41,7 +42,10 @@ from echo_mentions import resolve_user_mentions
 from voice_connection import ensure_voice_connection, ficha_autojoin, voice_signal_state
 
 
-load_dotenv()
+CHECK_MODE = '--check' in sys.argv
+if not CHECK_MODE:
+    # En --check no se carga .env: la prueba de build no debe consumir secretos.
+    load_dotenv()
 KARMA_COOLDOWN = 30
 BAN_TIMEOUT = 10
 TOKEN = os.getenv('DISCORD_TOKEN')
@@ -80,7 +84,11 @@ sentry_sdk.init(
     traces_sample_rate=1.0
 )
 
-db = MongoClient(MONGO_URL)
+if CHECK_MODE:
+    # Build-time smoke check: no network, no connection attempts.
+    db = MongoClient(MONGO_URL, connect=False)
+else:
+    db = MongoClient(MONGO_URL)
 exp = db.bot.exp
 members = db.bot.members
 uncles = db.bot.uncles
@@ -119,6 +127,12 @@ async def load_extensions():
 async def main():
     async with bot:
         await load_extensions()
+        if CHECK_MODE:
+            # Smoke check: cogs and commands registered; never reach bot.start.
+            if not bot.cogs or not bot.commands:
+                raise SystemExit('check failed: no cogs or commands registered')
+            print('check ok')
+            return
         await bot.start(TOKEN)
 
 logger = logging.getLogger('discord')
@@ -1446,5 +1460,6 @@ async def horiclicker(ctx):
         else:
             await ctx.send('No me pude conectar al canal de audio 😞', delete_after=10)
 
-print(i18n.t('base.start'))
+if not CHECK_MODE:
+    print(i18n.t('base.start'))
 asyncio.run(main())

@@ -78,8 +78,12 @@ docker compose logs --tail=50 bot
 
 ## Despliegue automático
 
-Cada push a `master` dispara `.github/workflows/main.yml`. El VPS obtiene el código desde GitHub, construye la imagen antes de reemplazar el contenedor y comprueba la conexión a Discord. Si hay varios pushes seguidos, omite las revisiones que ya no son la punta de `master`. El `.env`, los sonidos locales y los datos de Atlas no forman parte del checkout.
+Cada push a `master` dispara `.github/workflows/main.yml`. El VPS omite las revisiones que ya no son la punta de `master`. Antes de reemplazar el contenedor, construye la imagen y comprueba que el bot pueda cargar sus comandos y extensiones sin conectarse a Discord. Si falla esa etapa, el contenedor en servicio sigue corriendo.
 
-El resultado de cada push aparece en **GitHub → Actions → Deployment Workflow**. En el VPS, `/var/lib/ybot-deploy/deployed-sha` contiene el último commit cuyo bot confirmó la conexión.
+Si el contenedor nuevo no arranca o no confirma la conexión a Discord, el script vuelve al último commit confirmado. Reutiliza la imagen anterior cuando está disponible y, si no, intenta reconstruirla. Comprueba que el bot recuperado se conecte; el deploy sigue figurando como **fallido** en Actions. En el primer despliegue no hay una versión confirmada que restaurar. El `.env`, los sonidos y los datos de Atlas quedan fuera del checkout.
+
+El resultado aparece en **GitHub → Actions → Deployment Workflow**. `/var/lib/ybot-deploy/deployed-sha` solo cambia cuando la nueva versión confirma la conexión. Si el rollback tampoco confirma la conexión, revisa `docker compose ps -a` y `docker compose logs --tail=50 bot` en `/opt/ybot` en el VPS.
 
 La clave dedicada de Actions (`YBOT_DEPLOY_KEY`) solo puede invocar `/usr/local/sbin/ybot-deploy`. El script se instala por separado desde `deploy/deploy-master.sh`: un push no reemplaza esa copia de confianza. El host, puerto y clave pública SSH verificada se configuran como variables `YBOT_DEPLOY_HOST`, `YBOT_DEPLOY_PORT` y `YBOT_KNOWN_HOSTS`. Nunca uses la clave SSH personal para el workflow.
+
+Para activar cambios al rollback, instala la copia revisada desde una sesión administrativa del VPS: `sudo install -o root -g root -m 0755 deploy/deploy-master.sh /usr/local/sbin/ybot-deploy`.
