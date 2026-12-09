@@ -388,6 +388,29 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertEqual(final[i], colors[i])
 
+    async def test_carry_solo_si_gana_la_cuenta_y_el_servidor_tiene_el_emoji(self):
+        carry = SimpleNamespace(name='CARRY')
+        member = fake_member(121417708469223428, 'Martina')
+        guild = self.guild()
+        mention = f'<@{member.id}>'
+        for rivals, emojis, expected in [
+            (f'{mention} <Dragón>', [carry], True),
+            (f'<Dragón> {mention}', [carry], False),
+            (f'{mention} <Dragón>', [], False),
+        ]:
+            with self.subTest(rivals=rivals, emojis=emojis):
+                guild.emojis = emojis
+                ctx = await self.context(f'y pelea {rivals}', [member], guild=guild)
+                with patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
+                     patch('cogs.deathbattle.simulate_battle', return_value=ko_turns()), \
+                     patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+                    await ctx.command.invoke(ctx)
+                reaction = ctx.send.return_value.add_reaction
+                if expected:
+                    reaction.assert_awaited_once_with(carry)
+                else:
+                    reaction.assert_not_awaited()
+
     async def test_una_mencion_enfrenta_al_autor_con_el_usuario_mencionado(self):
         rival = SimpleNamespace(id=123, display_name='Martina')
         ctx = await self.context('y pelea <@123>', [rival])

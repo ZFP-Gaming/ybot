@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 REMATCH_TIMEOUT = 300
 SECOND_SIGNATURE_LEVEL = 50
 CHAMPION_ROLE = '🇨🇱 campeón chileno'
+CARRY_USER_ID = 121417708469223428
 USER_MENTION = re.compile(r'<@!?(\d+)>')
 
 
@@ -362,6 +363,14 @@ class DeathBattle(commands.Cog):
                         await message.add_reaction(random.choice(('😆', '😂', '🤣', '😹', '🐔')))
                     except discord.HTTPException:
                         logger.warning('No pude añadir la reacción de huida a la pelea %s', ctx.message.id)
+                winner = members[turn.attacker]
+                if ctx.guild is not None and winner is not None and winner.id == CARRY_USER_ID:
+                    carry = discord.utils.get(ctx.guild.emojis, name='CARRY')
+                    if carry is not None:
+                        try:
+                            await message.add_reaction(carry)
+                        except discord.HTTPException:
+                            logger.warning('No pude añadir :CARRY: a la pelea %s', record_id)
                 return
             await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
 
