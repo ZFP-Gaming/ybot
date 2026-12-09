@@ -36,6 +36,7 @@ from PIL import Image, ImageDraw, ImageFont
 from io import BytesIO
 from bs4 import BeautifulSoup
 from faker import Faker
+from leaderboard import karma_page
 from echo_mentions import resolve_user_mentions
 from voice_connection import ensure_voice_connection, ficha_autojoin, voice_signal_state
 
@@ -358,9 +359,19 @@ async def on_reaction_add(reaction, member):
     except Exception as e:
         logger.error(e)
 
-@bot.command(aliases = ['karma', 'ranking'])
-async def karma_ranking(ctx):
-    sorted_members = list(members.find().sort('karma', pymongo.DESCENDING))
+@bot.command(aliases=['karma', 'ranking'], usage='[página]')
+async def karma_ranking(ctx, *, pagina='1'):
+    """Muestra diez usuarios por página, ordenados por karma."""
+    command = f'{ctx.prefix}{ctx.invoked_with}'
+    try:
+        page = int(pagina)
+    except ValueError:
+        page = 0
+    if page < 1:
+        await ctx.send(f'Usa `{command} <página>` con un número entero desde 1.')
+        return
+
+    sorted_members = members.find().sort([('karma', pymongo.DESCENDING), ('id', 1)])
     filtered_members = []
     for member in sorted_members:
         if 'karma' not in member:
@@ -372,19 +383,14 @@ async def karma_ranking(ctx):
                 'name': user.name,
                 'karma': member['karma']
             })
-    embed = discord.Embed(color=0xffffff)
-    ranking = ''
-    medals = {
-        0: '🥇',
-        1: '🥈',
-        2: '🥉'
-    }
-    medals[len(filtered_members) - 1] = '💩'
-    for i in range(len(filtered_members)):
-        formatted_counter = medals[i] if i in medals else '🏅'
-        formatted_karma = str(int(filtered_members[i]['karma'])).rjust(3)
-        ranking = ranking + f'{formatted_counter} {filtered_members[i]["name"]}: {formatted_karma}\n'
-    embed.add_field(name='Ranking de karma', value=ranking, inline=False)
+    if not filtered_members:
+        await ctx.send('Todavía no hay usuarios con karma.')
+        return
+    try:
+        embed = karma_page(filtered_members, page, command)
+    except ValueError as error:
+        await ctx.send(str(error))
+        return
     await ctx.send(embed=embed)
 
 @bot.command(name='habla', aliases=['echo'])

@@ -10,6 +10,7 @@ from pymongo.errors import PyMongoError
 
 from battle_card import render_battle_card
 from deathbattle import MAX_HP, simulate_battle
+from leaderboard import ranking_badge, ranking_embed
 
 logger = logging.getLogger(__name__)
 
@@ -203,13 +204,12 @@ class DeathBattle(commands.Cog):
             await ctx.send('Todavía no hay peleas registradas aquí.')
             return
 
-        medals = ('🥇', '🥈', '🥉')
         lines = []
         for position, row in enumerate(rows, 1):
-            badge = medals[position - 1] if position <= len(medals) else f'{position}.'
             noun = 'victoria' if row['wins'] == 1 else 'victorias'
-            lines.append(f'{badge} {display_text(row["name"])}: {row["wins"]} {noun}')
-        await ctx.send('\n'.join(lines), allowed_mentions=discord.AllowedMentions.none())
+            lines.append(f'{ranking_badge(position)} {display_text(row["name"])}: {row["wins"]} {noun}')
+        await ctx.send(embed=ranking_embed('Ranking de victorias · Death Battle', lines),
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @winrate.error
     async def winrate_error(self, ctx, error):

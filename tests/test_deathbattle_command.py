@@ -411,7 +411,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         await ctx.command.invoke(ctx)
 
         ctx.send.assert_awaited_once()
-        lines = self.sent_text(ctx).splitlines()
+        embed = ctx.send.call_args.kwargs['embed']
+        self.assertIn('Death Battle', embed.title)
+        lines = embed.description.splitlines()
         self.assertEqual(len(lines), 10)
         self.assertIn('🥇', lines[0])
         self.assertIn('Ernesto', lines[0])
@@ -421,7 +423,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('2 victorias', lines[1])
         for position, number in enumerate(range(200, 207), 3):
             self.assertIn(f'R{number}', lines[position])
-        text = self.sent_text(ctx)
+        text = embed.description
         self.assertNotIn('R207', text)
         self.assertNotIn('R208', text)
         match, group, sort, limit = self.history.aggregations[0]
@@ -439,12 +441,13 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         await ctx.command.invoke(ctx)
 
         ctx.send.assert_awaited_once()
-        lines = self.sent_text(ctx).splitlines()
+        text = ctx.send.call_args.kwargs['embed'].description
+        lines = text.splitlines()
         self.assertEqual(len(lines), 2)
         friday, = [line for line in lines if 'Friday' in line]
         self.assertIn('2 victorias', friday)
-        self.assertNotIn('Renombrado', self.sent_text(ctx))
-        self.assertIn('Mago Lunar', self.sent_text(ctx))
+        self.assertNotIn('Renombrado', text)
+        self.assertIn('Mago Lunar', text)
 
     async def test_toppeleas_aisla_por_scope(self):
         self.record_fight('g0', 'guild:99', 'user:42', 'user:123', winner_name='Ernesto')
@@ -452,14 +455,14 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
 
         guild_ctx = await self.context('y toppeleas', guild=SimpleNamespace(id=99))
         await self.bot.get_command('toppeleas').invoke(guild_ctx)
-        guild_text = self.sent_text(guild_ctx)
+        guild_text = guild_ctx.send.call_args.kwargs['embed'].description
         self.assertIn('Ernesto', guild_text)
         self.assertNotIn('Friday', guild_text)
 
         dm_ctx = await self.context('y toppeleas')
         dm_ctx.send = AsyncMock()
         await self.bot.get_command('toppeleas').invoke(dm_ctx)
-        dm_text = self.sent_text(dm_ctx)
+        dm_text = dm_ctx.send.call_args.kwargs['embed'].description
         self.assertIn('Friday', dm_text)
         self.assertNotIn('Ernesto', dm_text)
 
@@ -481,7 +484,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         await ctx.command.invoke(ctx)
 
         ctx.send.assert_awaited_once()
-        text = self.sent_text(ctx)
+        text = ctx.send.call_args.kwargs['embed'].description
         self.assertIn('Mago \\*\\*Lunar\\*\\*', text)
         self.assertNotIn('Mago **Lunar**', text)
         allowed = ctx.send.call_args.kwargs['allowed_mentions']
