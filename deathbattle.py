@@ -35,25 +35,33 @@ _ACTIONS = [
     ("{a} encadena tres saltos de conejo y alcanza a {d} con la Zeus x27", 10, 18),
     ("{a} le cobra a {d} el peaje de Banana con las Berettas dobles", 9, 17),
     # Valorant
-    ("{a} activa la Tormenta de Cuchillas de Jett y alcanza a {d} en pleno salto", 13, 23),
-    ("{a} manda al bot explosivo de Raze a perseguir a {d}", 10, 20),
-    ("{a} invoca el Golpe Orbital de Brimstone justo donde {d} iba a plantar la Spike", 16, 26),
+    ("{a} falla cuatro cuchillas en el aire; la quinta encuentra a {d}", 13, 23),
+    ("{a} suelta el bot explosivo; {d} oye el pitido justo antes de que le estalle a los pies", 10, 20),
+    ("{a} marca el Golpe Orbital justo donde {d} está plantando la Spike", 16, 26),
     # Dota 2
-    ("{a} engancha a {d} con el gancho de Pudge y lo saca del río", 12, 22),
-    ("{a} sorprende a {d} con un Omnislash de Juggernaut entre los creeps", 15, 25),
-    ("{a} invoca la Laguna Blade de Lina y le chamusca la capa a {d}", 14, 24),
+    ("{a} tira el gancho a ciegas y saca a {d} del foso de Roshan", 12, 22),
+    ("{a} espera a que caiga el último creep y descarga todo el Omnislash sobre {d}", 15, 25),
+    ("{a} le chamusca la capa a {d} con una Laguna Blade", 14, 24),
     # GTA
     ("{a} salta una rampa de Los Santos y aterriza con la BMX encima de {d}", 8, 16),
     ("{a} hace girar su lowrider al ritmo de Radio Los Santos y manda a volar a {d}", 11, 21),
     ("{a} le arruina a {d} la entrega de Pizza Boy con un pizzazo", 9, 17),
+    # Naruto
+    ("{a} manda dos clones por delante; {d} revienta ambos y se come el Rasengan del original", 14, 24),
+    ("{a} atrapa a {d} con su sombra y se agacha; {d} imita el gesto y da de frente en el mostrador de ramen", 9, 17),
+    ("{a} suelta las pesas de los tobillos; antes de que caigan al suelo, {d} ya recibió la patada", 12, 22),
+    # Dragon Ball
+    ("{a} amaga un Kamehameha de frente, desaparece y alcanza a {d} por la espalda", 16, 26),
+    ("{a} levanta dos dedos; el disco que {d} acaba de esquivar cambia de rumbo y vuelve", 12, 22),
+    ("{a} escupe un fantasmita con su misma cara; {d} le da la mano y el saludo termina en explosión", 8, 16),
 ]
 _DODGES = [
     "{a} lanza un rayo arcano, pero {d} lo esquiva ágilmente",
     "{a} ataca con su espada rúnica, pero {d} se aparta a tiempo",
     "{a} lanza un frasco de ácido, pero {d} lo evita con un salto",
     "{a} asoma con la AWP, pero {d} ya cruzó las puertas de Dust II",
-    "{a} manda al bot explosivo de Raze, pero {d} se esfuma con el dash de Jett",
-    "{a} lanza el gancho de Pudge, pero {d} se aparta y el gancho se lleva un creep",
+    "{a} suelta el bot explosivo, pero {d} se esfuma con un dash y el bot pierde el rastro",
+    "{a} lanza el gancho, pero {d} se aparta y el gancho se lleva un creep",
     "{a} llega derrapando desde Grove Street, pero {d} se sube al tren justo a tiempo",
 ]
 

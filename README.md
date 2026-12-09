@@ -14,7 +14,7 @@ Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares
 
 Cada rival puede esquivar una vez por pelea. Cada esquiva tiene un 50 % de probabilidad de preparar un contraataque para el próximo turno. Si el contraataque acierta, suma 4 puntos de daño al golpe.
 
-Los ataques y las esquivas mezclan fantasía con jugadas de Counter-Strike, Valorant, Dota 2 y GTA: en un turno puede aparecer el gancho de Pudge y en el siguiente, una BMX de Los Santos.
+Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. Si tu rival se quita las pesas de los tobillos, no esperes a que toquen el suelo.
 
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
 
