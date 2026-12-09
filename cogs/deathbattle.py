@@ -14,6 +14,7 @@ from battle_card import render_battle_card
 from deathbattle import MAX_HP, simulate_battle
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
 from leaderboard import send_ranking
+from level_card import level_embed
 from signature_editor import SignatureEditor
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,7 @@ def winrate_usage(ctx):
 
 
 def nivel_usage(ctx):
-    return f'Uso: `{ctx.prefix}nivel` o `{ctx.prefix}nivel @usuario`.'
+    return f'Uso: `{ctx.prefix}{ctx.invoked_with}` o `{ctx.prefix}{ctx.invoked_with} @usuario`.'
 
 
 def xp_projection(scope, winner_key):
@@ -438,7 +439,7 @@ class DeathBattle(commands.Cog):
             lines.append('Nivel máximo: esta victoria no da más XP.')
         return ' · '.join(lines)
 
-    @commands.command(usage='[@usuario]')
+    @commands.command(aliases=['lvl'], usage='[@usuario]')
     async def nivel(self, ctx, *jugador: str):
         """Muestra tu nivel de Death Battle; con mención, el de otra cuenta."""
         if len(jugador) > 1:
@@ -446,7 +447,7 @@ class DeathBattle(commands.Cog):
             return
         if jugador:
             try:
-                name, member = resolve_fighter(jugador[0], ctx.message.mentions)
+                _, member = resolve_fighter(jugador[0], ctx.message.mentions)
             except ValueError as error:
                 await ctx.send(str(error))
                 return
@@ -458,22 +459,14 @@ class DeathBattle(commands.Cog):
                 await ctx.send('El nivel solo se consulta para cuentas humanas, no para bots.')
                 return
         else:
-            name, member = ctx.author.display_name, ctx.author
+            member = ctx.author
         try:
             estado = await self.player_progress(battle_scope(ctx), member.id)
         except PyMongoError:
             logger.exception('Error al consultar la XP de Death Battle')
             await ctx.send('No pude consultar el historial. Intenta de nuevo más tarde.')
             return
-        if estado.next_cost is None:
-            text = (f'{display_text(name)}: Nivel {estado.level} · {estado.title} · '
-                    f'Nivel máximo ({estado.xp} XP).')
-        else:
-            text = (f'{display_text(name)}: Nivel {estado.level} · {estado.title} · '
-                    f'{estado.in_level}/{estado.in_level + estado.next_cost} XP '
-                    f'para el nivel {estado.level + 1} '
-                    f'(te faltan {estado.next_cost} XP; {estado.xp} XP en total).')
-        await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
+        await ctx.send(embed=level_embed(member, estado), allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(usage='[@usuario o "personaje"]')
     async def winrate(self, ctx, *jugador: str):

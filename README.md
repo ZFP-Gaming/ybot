@@ -38,7 +38,7 @@ Cada victoria anunciada por KO o huida se guarda con su fecha, ganador y perdedo
 
 ### Experiencia y niveles
 
-Usa `y nivel` para ver tu progreso o `y nivel @Martina` para consultar el suyo. Si desafías a otra persona, quien gane recibe **100 XP**, tanto por KO como por huida. Solo dan XP las primeras tres victorias contra el mismo rival por día UTC. Los duelos con bots, personajes o dos terceros siguen contando para `y winrate` y `y top`, pero no dan XP.
+Usa `y nivel` o `y lvl` para ver tu tarjeta de nivel y cuánto te falta para subir. Para ver la de otra persona, escribe `y lvl @juanito` y selecciona su mención en Discord. Si desafías a otra persona, quien gane recibe **100 XP**, tanto por KO como por huida. Solo dan XP las primeras tres victorias contra el mismo rival por día UTC. Los duelos con bots, personajes o dos terceros siguen contando para `y winrate` y `y top`, pero no dan XP.
 
 La primera victoria válida te lleva al nivel 2. El nivel máximo es **100 · Inmortal**; los títulos no cambian las probabilidades de ganar. El progreso es propio de cada servidor o conversación privada y no incluye victorias previas a la activación de los niveles. Consulta la [curva de XP y los títulos](docs/death-battle-niveles.md).
 

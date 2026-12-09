@@ -166,7 +166,7 @@ def fake_member(id, display_name, name=None, bot=False):
     sincronizan role.members, como lo haría Discord."""
     member = SimpleNamespace(id=id, display_name=display_name,
                              name=name if name is not None else display_name,
-                             bot=bot)
+                             bot=bot, display_avatar=SimpleNamespace(url=f'https://cdn.example/{id}.png'))
     member.add_roles = AsyncMock(side_effect=_grant(member))
     member.remove_roles = AsyncMock(side_effect=_revoke(member))
     return member
@@ -973,24 +973,46 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.send.assert_awaited_once()
         return str(ctx.send.return_value.edit.await_args.kwargs['embed'].to_dict())
 
-    async def level_text(self, args='', guild_id=99, mentions=()):
+    async def level_context(self, args='', guild_id=99, mentions=(), command='nivel'):
         guild = self.guild(guild_id) if guild_id is not None else None
-        ctx = await self.context(('y nivel ' + args).strip(), mentions, guild=guild)
+        ctx = await self.context(f'y {command} {args}'.strip(), mentions, guild=guild)
+        self.assertIs(ctx.command, self.bot.get_command('nivel'))
         await ctx.command.invoke(ctx)
         ctx.send.assert_awaited_once()
-        return self.sent_text(ctx)
+        return ctx
+
+    async def level_text(self, *args, **kwargs):
+        ctx = await self.level_context(*args, **kwargs)
+        embed = ctx.send.await_args.kwargs['embed']
+        return '\n'.join([embed.title, embed.description, *(f'{f.name}: {f.value}' for f in embed.fields)])
 
     async def test_nivel_premia_a_quien_recibe_el_desafio_incluso_por_huida(self):
         result = await self.finish_duel(1, winner=1, fled=True)
         self.assertIn('+100 XP', result)
         self.assertRegex(result.lower(), r'nivel 2\b')
         self.assertRegex((await self.level_text()).lower(), r'nivel 1\b')
-        renamed = SimpleNamespace(id=123, display_name='Luna', bot=False)
+        renamed = fake_member(123, 'Luna')
         text = await self.level_text('<@!123>', mentions=[renamed])
         self.assertIn('Luna', text)
         self.assertRegex(text.lower(), r'nivel 2\b')
         for scope in [100, None]:
             self.assertRegex((await self.level_text('<@123>', scope, [renamed])).lower(), r'nivel 1\b')
+
+    async def test_lvl_consulta_al_ganador_sin_confundirlo_con_el_autor(self):
+        await self.finish_duel(1, winner=1)
+        juanito = fake_member(123, 'Juanito')
+        cases = [('<@123>', juanito, 'Nivel 2 · Aspirante', '100 XP'),
+                 ('', fake_member(42, 'Ernesto'), 'Nivel 1 · Aspirante', '0 XP')]
+        for args, member, title, xp in cases:
+            with self.subTest(args=args):
+                ctx = await self.level_context(args, command='lvl', mentions=[juanito] if args else [])
+                payload = ctx.send.await_args.kwargs
+                self.assertFalse(payload['allowed_mentions'].users)
+                embed = payload['embed']
+                self.assertEqual(embed.title, title)
+                self.assertEqual(embed.thumbnail.url, member.display_avatar.url)
+                self.assertIn(member.display_name, embed.description)
+                self.assertEqual(next(f.value for f in embed.fields if f.name == 'XP total'), xp)
 
     async def test_firma_desbloquea_el_segundo_nombre_al_llegar_a_50_en_ese_scope(self):
         guild = self.guild()
@@ -1087,6 +1109,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         text = await self.level_text()
         self.assertRegex(text.lower(), r'nivel 100\b')
         self.assertIn('Inmortal', text)
+        self.assertIn('Nivel máximo', text)
         self.assertNotIn('101', text)
 
     async def test_nivel_muestra_progreso_del_tramo_y_xp_restante(self):
@@ -1100,11 +1123,13 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('Duelista', response)
             self.assertRegex(response, r'20\s*/\s*185')
         self.assertIn('165', text)
+        self.assertIn('█', text)
+        self.assertIn('░', text)
 
     async def test_nivel_rechaza_personajes_y_bots_sin_consultar_historial(self):
         bot = SimpleNamespace(id=123, display_name='Ybot', bot=True)
-        for args, mentions in [('Dragón', []), ('<@123>', [bot]), ('a b', [])]:
-            text = await self.level_text(args, mentions=mentions)
+        for args, mentions in [('Dragón', []), ('<@123>', [bot]), ('<@456>', []), ('a b', [])]:
+            text = self.sent_text(await self.level_context(args, mentions=mentions, command='lvl'))
             self.assertTrue(text)
             self.assertNotIn('Aspirante', text)
         self.assertEqual(self.history.aggregations, [])
@@ -1113,7 +1138,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.history.aggregate = Mock(side_effect=PyMongoError('sin conexión'))
         with self.assertLogs('cogs.deathbattle', level='ERROR'):
             result = await self.finish_duel(1)
-            text = await self.level_text()
+            text = self.sent_text(await self.level_context())
         self.assertNotIn('+100 XP', result)
         self.assertNotIn('Aspirante', text)
         self.assertIn('xp_day', self.history.documents[1])

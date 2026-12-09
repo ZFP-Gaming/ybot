@@ -40,4 +40,4 @@ La recompensa va en el mensaje final del combate, no en otro mensaje por turno. 
 
 Al llegar al nivel 50, el mensaje también avisa que ya puedes nombrar tu segundo *signature move* con `y personalizar`. El primero está disponible incluso antes de tu primera pelea; ninguno modifica el daño.
 
-`y nivel` consulta el progreso propio y `y nivel @Martina` el de otra cuenta: nivel, título, XP del tramo y cuánto falta. Al llegar a 100 se muestra «Inmortal · Nivel máximo», sin barra vacía ni promesa de nivel 101.
+`y nivel` y su alias `y lvl` muestran tu tarjeta con nivel, título, XP total y una barra de progreso hasta el siguiente nivel. Para ver la tarjeta de otra cuenta, usa `y lvl @juanito` o `y nivel @juanito` seleccionando la mención en Discord. Al llegar a 100 se muestra el título Inmortal y se indica que es el nivel máximo, sin barra vacía ni promesa de nivel 101.
