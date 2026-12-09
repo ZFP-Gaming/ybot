@@ -36,7 +36,7 @@ from PIL import Image, ImageDraw, ImageFont
 from io import BytesIO
 from bs4 import BeautifulSoup
 from faker import Faker
-from leaderboard import karma_page
+from leaderboard import ranking_badge, send_pages, send_ranking
 from echo_mentions import resolve_user_mentions
 from voice_connection import ensure_voice_connection, ficha_autojoin, voice_signal_state
 
@@ -361,7 +361,7 @@ async def on_reaction_add(reaction, member):
 
 @bot.command(aliases=['karma', 'ranking'], usage='[página]')
 async def karma_ranking(ctx, *, pagina='1'):
-    """Muestra diez usuarios por página, ordenados por karma."""
+    """Muestra el ranking de karma con botones para cambiar de página."""
     command = f'{ctx.prefix}{ctx.invoked_with}'
     try:
         page = int(pagina)
@@ -386,12 +386,12 @@ async def karma_ranking(ctx, *, pagina='1'):
     if not filtered_members:
         await ctx.send('Todavía no hay usuarios con karma.')
         return
-    try:
-        embed = karma_page(filtered_members, page, command)
-    except ValueError as error:
-        await ctx.send(str(error))
-        return
-    await ctx.send(embed=embed)
+    lines = []
+    for position, member in enumerate(filtered_members, 1):
+        badge = '💩' if position == len(filtered_members) else ranking_badge(position)
+        name = discord.utils.escape_markdown(member['name'], ignore_links=False)
+        lines.append(f'{badge} {name}: {int(member["karma"]):3}')
+    await send_ranking(ctx, 'Ranking de karma', lines, page)
 
 @bot.command(name='habla', aliases=['echo'])
 async def say(ctx, *, message):
@@ -764,42 +764,7 @@ async def sound_list(ctx):
         embed.add_field(name='🔈 Lista de sonidos disponibles', value=sounds_list, inline=False)
         paginated_content.append(embed)
 
-    buttons = [u"\u23EA", u"\u2B05", u"\u27A1", u"\u23E9"]
-    current = 0
-    msg = await ctx.send(embed=paginated_content[current])
-
-    for button in buttons:
-        await msg.add_reaction(button)
-
-    while True:
-        try:
-            reaction, user = await bot.wait_for("reaction_add", check=lambda reaction, user: user == ctx.author and reaction.emoji in buttons, timeout=60.0)
-
-        except Exception as e:
-            logger.error(e)
-            return print(e)
-
-        else:
-            previous_page = current
-            if reaction.emoji == u"\u23EA":
-                current = 0
-
-            elif reaction.emoji == u"\u2B05":
-                if current > 0:
-                    current -= 1
-
-            elif reaction.emoji == u"\u27A1":
-                if current < len(paginated_content)-1:
-                    current += 1
-
-            elif reaction.emoji == u"\u23E9":
-                current = len(paginated_content)-1
-
-            for button in buttons:
-                await msg.remove_reaction(button, ctx.author)
-
-            if current != previous_page:
-                await msg.edit(embed=paginated_content[current])
+    await send_pages(ctx, paginated_content)
 
 @bot.command()
 async def intro(ctx):

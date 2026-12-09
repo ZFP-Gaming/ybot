@@ -11,7 +11,7 @@ from pymongo.errors import PyMongoError
 from battle_card import render_battle_card
 from deathbattle import MAX_HP, simulate_battle
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
-from leaderboard import ranking_badge, ranking_embed
+from leaderboard import ranking_badge, send_ranking
 
 logger = logging.getLogger(__name__)
 
@@ -301,14 +301,13 @@ class DeathBattle(commands.Cog):
 
     @commands.command(aliases=['toppeleas'])
     async def top(self, ctx):
-        """Muestra el top 10 de victorias de Death Battle en este servidor o conversa."""
+        """Muestra el ranking de victorias de esta conversación o servidor, con botones de página."""
         pipeline = [
             {'$match': {'scope': battle_scope(ctx)}},
             {'$group': {'_id': '$winner.key',
                         'wins': {'$sum': 1},
                         'name': {'$first': '$winner.name'}}},
             {'$sort': {'wins': -1, '_id': 1}},
-            {'$limit': 10},
         ]
 
         def run_aggregation():
@@ -329,8 +328,7 @@ class DeathBattle(commands.Cog):
         for position, row in enumerate(rows, 1):
             noun = 'victoria' if row['wins'] == 1 else 'victorias'
             lines.append(f'{ranking_badge(position)} {display_text(row["name"])}: {row["wins"]} {noun}')
-        await ctx.send(embed=ranking_embed('Ranking de victorias · Death Battle', lines),
-                       allowed_mentions=discord.AllowedMentions.none())
+        await send_ranking(ctx, 'Ranking de victorias · Death Battle', lines)
 
     @winrate.error
     async def winrate_error(self, ctx, error):

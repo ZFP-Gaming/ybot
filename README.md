@@ -18,9 +18,11 @@ Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. 
 
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
 
-`y top` muestra hasta diez combatientes (cuentas y personajes) con más victorias registradas en el servidor o en la conversación privada actual. Se ordena por número de victorias, no por porcentaje; solo aparecen quienes hayan ganado al menos una vez.
+`y top` muestra los combatientes (cuentas y personajes) que han ganado al menos una pelea en el servidor o en la conversación privada actual. Se ordenan por número de victorias, no por porcentaje.
 
-`y ranking` muestra el karma de diez usuarios por página. Usa `y ranking 2` para ver la segunda página; `y karma 2` también funciona.
+`y ranking` muestra el karma. Usa `y ranking 2` o `y karma 2` para abrir directamente la segunda página.
+
+Ambos rankings muestran diez puestos por página. Si hay más, usa **Primera**, **Anterior**, **Siguiente** o **Última** debajo del mensaje. Solo quien pidió la lista puede cambiar de página. `y sonidos` usa los mismos controles, con veinte sonidos por página.
 
 Cada victoria anunciada por KO o huida se guarda con su fecha, ganador y perdedor en la colección `bot.deathbattle_history` de MongoDB. Las estadísticas abarcan los canales del mismo servidor; en mensajes privados solo cuentan las peleas de esa conversación. No se incluyen peleas anteriores a la incorporación del historial ni combates interrumpidos antes del resultado.
 

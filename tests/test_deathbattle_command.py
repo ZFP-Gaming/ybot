@@ -30,7 +30,7 @@ class FakeHistoryCollection:
     Reproduce la forma de uso acordada:
     - update_one({'_id': ...}, {'$setOnInsert': document}, upsert=True)
     - count_documents({'scope': ..., 'winner.key'|'loser.key': ...})
-    - aggregate([{'$match': ...}, {'$group': ...}, {'$sort': ...}, {'$limit': ...}])
+    - aggregate([{'$match': ...}, {'$group': ...}, {'$sort': ...}])
     """
 
     def __init__(self):
@@ -72,8 +72,6 @@ class FakeHistoryCollection:
                 for key, direction in reversed(list(spec.items())):
                     documents.sort(key=lambda document, k=key: document[k],
                                     reverse=direction < 0)
-            elif operation == '$limit':
-                documents = documents[:spec]
             else:
                 raise AssertionError(f'Etapa de agregación no soportada: {operation}')
         return iter(documents)
@@ -400,7 +398,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(text)
         self.assertNotRegex(text, r'\d+\.\d\s*%')
 
-    async def test_toppeleas_top_10_ordenado_y_desempatado_por_clave(self):
+    async def test_toppeleas_pagina_el_ranking_ordenado_y_desempatado_por_clave(self):
         for number in range(3):
             self.record_fight(f't{number}', 'dm:7', 'user:42', 'user:77',
                               winner_name='Ernesto')
@@ -435,11 +433,18 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         text = embed.description
         self.assertNotIn('R207', text)
         self.assertNotIn('R208', text)
-        match, group, sort, limit = self.history.aggregations[0]
+        self.assertEqual(embed.footer.text, 'Página 1 de 2')
+        view = ctx.send.call_args.kwargs['view']
+        siguiente = next(button for button in view.children if button.label == 'Siguiente')
+        interaction = SimpleNamespace(user=ctx.author, response=AsyncMock())
+        await siguiente.callback(interaction)
+        second = interaction.response.edit_message.await_args.kwargs['embed']
+        self.assertEqual(second.description.splitlines(), ['🏅 R207: 1 victoria', '🏅 R208: 1 victoria'])
+        self.assertEqual(second.footer.text, 'Página 2 de 2')
+        match, group, sort = self.history.aggregations[0]
         self.assertEqual(match, {'$match': {'scope': 'dm:7'}})
         self.assertEqual(group['$group']['_id'], '$winner.key')
         self.assertEqual(sort, {'$sort': {'wins': -1, '_id': 1}})
-        self.assertEqual(limit, {'$limit': 10})
 
     async def test_toppeleas_agrupa_por_clave_y_usa_nombre_almacenado(self):
         self.record_fight('a', 'dm:7', 'user:123', 'user:42', winner_name='Friday')
