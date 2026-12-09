@@ -39,6 +39,7 @@ class FakeHistoryCollection:
     Reproduce la forma de uso acordada:
     - update_one({'_id': ...}, {'$setOnInsert': document}, upsert=True)
     - count_documents({'scope': ..., 'winner.key'|'loser.key': ...})
+    - find_one({'poster_id': ...}, {'combat_log': 1})
     - aggregate([{'$match': ...}, {'$group': ...}, {'$sort': ...}])
     """
 
@@ -62,6 +63,22 @@ class FakeHistoryCollection:
         return sum(1 for document in self.documents.values()
                    if all(_dig(document, key) == expected
                           for key, expected in filter.items()))
+
+    def find_one(self, filter, projection=None):
+        """Consulta puntual por campos planos (p. ej. poster_id), opcionalmente
+        con proyección de campos al estilo Mongo (siempre incluye _id)."""
+        self.queries.append((dict(filter),
+                             dict(projection) if projection is not None else None))
+        for doc_id, document in self.documents.items():
+            if all(document.get(key) == expected
+                   for key, expected in filter.items()):
+                if projection is None:
+                    return dict(document)
+                projected = {'_id': doc_id}
+                projected.update({key: document[key]
+                                   for key in projection if key in document})
+                return projected
+        return None
 
     @staticmethod
     def _matches(document, key, expected):
@@ -349,7 +366,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertIsNone(attachments)
 
-        message = SimpleNamespace(edit=AsyncMock(side_effect=edit))
+        message = SimpleNamespace(id=1000, edit=AsyncMock(side_effect=edit))
 
         async def send(*, file, embed, allowed_mentions):
             capture(file, embed)
@@ -1250,6 +1267,33 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
                     if call.kwargs.get('view') is not None)
         return view, next(button for button in view.children if button.label == 'Revancha')
 
+    def closing_view(self, poster):
+        """Última edición de la cartelera que lleva view (el cierre o el
+        reajuste tras revancha/timeout)."""
+        return next(call.kwargs['view'] for call in reversed(poster.edit.await_args_list)
+                    if call.kwargs.get('view') is not None)
+
+    def log_button(self, poster):
+        """Botón convencional 'Ver log de combate' del cierre de la cartelera."""
+        view = self.closing_view(poster)
+        button = next(button for button in view.children
+                      if button.label == 'Ver log de combate')
+        self.assertIsInstance(button, discord.ui.Button)
+        return view, button
+
+    def persistent_log_views(self):
+        """Vistas registradas en el bot que ofrecen el log de combate."""
+        return [view for view in self.bot.persistent_views
+                if any(getattr(child, 'label', None) == 'Ver log de combate'
+                       for child in view.children)]
+
+    def spectator_interaction(self, poster, user_id=999):
+        spectator = fake_member(user_id, 'Espectador')
+        return SimpleNamespace(client=self.bot, user=spectator, message=poster,
+                               response=SimpleNamespace(send_message=AsyncMock(),
+                                                        defer=AsyncMock()),
+                               followup=SimpleNamespace(send=AsyncMock()))
+
     def martina_of(self, ctx):
         return next(member for member in ctx.message.mentions if member.id == 123)
 
@@ -1306,26 +1350,32 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.history.documents[501]['turns'], 1)
 
     async def test_boton_revancha_solo_con_participantes_humanos(self):
-        # Dos personajes sin cuentas: cierre sin botón.
+        # Dos personajes sin cuentas: cierre sin Revancha, pero con log.
         ctx, posters = await self.fight_with_posters(args='<Luna> <Sol>', mentions=[])
-        self.assertTrue(all(call.kwargs.get('view') is None
-                            for call in posters[0].edit.await_args_list))
+        view, log = self.log_button(posters[0])
+        self.assertEqual([b.label for b in view.children], ['Ver log de combate'])
 
-        # Una cuenta humana involucrada: botón de Revancha en el cierre.
+        # Una cuenta humana involucrada: Revancha y log en el cierre.
         ctx, posters = await self.fight_with_posters(args='<@123> <Dragón>', message_id=501)
         view, button = self.rematch_button(posters[0])
         self.assertEqual(button.label, 'Revancha')
         self.assertEqual(view.humans, {123})
+        self.assertIn('Ver log de combate', [b.label for b in view.children])
 
     async def test_revancha_restringida_unica_y_conserva_rivales_orden_y_xp(self):
         ctx, posters = await self.fight_with_posters()
         view, button = self.rematch_button(posters[0])
         martina = self.martina_of(ctx)
 
-        # Quien no participó no puede pedir la revancha.
-        outsider = SimpleNamespace(user=SimpleNamespace(id=999), response=AsyncMock())
-        self.assertFalse(await view.interaction_check(outsider))
+        # Quien no participó no puede pedir la revancha: la restricción vive
+        # en el callback, no en interaction_check de la vista.
+        outsider = SimpleNamespace(user=SimpleNamespace(id=999), message=posters[0],
+                                   response=AsyncMock())
+        await button.callback(outsider)
         outsider.response.send_message.assert_awaited_once()
+        self.assertIn('participantes', outsider.response.send_message.await_args.args[0])
+        self.assertFalse(view.used)
+        self.assertEqual(len(posters), 1)
 
         # Un participante humano la pide: se abre una sola cartelera nueva.
         interaction = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock(),
@@ -1353,9 +1403,10 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         closing = self.closing_embed(posters[1])
         self.assertIn('+100 XP', closing.description)
         self.assertIn('Historial cara a cara: Ernesto 2 – 0 Martina', closing.description)
-        # El cierre de la revancha no ofrece otro botón: una por comando.
-        self.assertTrue(all(call.kwargs.get('view') is None
-                            for call in posters[1].edit.await_args_list))
+        # El cierre de la revancha ofrece el log, pero no otra Revancha.
+        rematch_view = self.closing_view(posters[1])
+        self.assertIn('Ver log de combate', [b.label for b in rematch_view.children])
+        self.assertNotIn('Revancha', [b.label for b in rematch_view.children])
 
         # Una sola revancha por cartelera: el segundo clic se rechaza.
         second = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock())
@@ -1364,8 +1415,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('revancha', second.response.send_message.await_args.args[0])
         self.assertEqual(len(posters), 2)
 
-        # La cartelera original queda sin botones.
-        posters[0].edit.assert_any_await(view=None)
+        # La cartelera original conserva el log sin la Revancha.
+        self.assertEqual([b.label for b in self.closing_view(posters[0]).children],
+                         ['Ver log de combate'])
 
     async def test_revancha_de_exhibicion_no_otorga_xp(self):
         ctx, posters = await self.fight_with_posters(args='<@123> <Dragón>')
@@ -1383,9 +1435,10 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         closing = self.closing_embed(posters[1])
         self.assertNotIn('+100 XP', closing.description)
         self.assertIn('Historial cara a cara: Martina 2 – 0 Dragón', closing.description)
-        # El cierre de la revancha no ofrece otro botón: una por comando.
-        self.assertTrue(all(call.kwargs.get('view') is None
-                            for call in posters[1].edit.await_args_list))
+        # El cierre de la revancha ofrece el log, pero no otra Revancha.
+        rematch_view = self.closing_view(posters[1])
+        self.assertIn('Ver log de combate', [b.label for b in rematch_view.children])
+        self.assertNotIn('Revancha', [b.label for b in rematch_view.children])
 
     async def test_revancha_comparte_bloqueo_por_canal_con_el_comando(self):
         ctx, posters = await self.fight_with_posters()
@@ -1470,12 +1523,107 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(posters), 2)
         self.assertIn(posters[1].id, self.history.documents)
 
-    async def test_clic_tardio_retira_los_botones_al_expirar(self):
+    async def test_clic_tardio_retira_la_revancha_y_conserva_el_log(self):
         ctx, posters = await self.fight_with_posters()
         view, button = self.rematch_button(posters[0])
 
         await view.on_timeout()
-        posters[0].edit.assert_any_await(view=None)
+        # El log persiste en la cartelera; sólo se retira la Revancha.
+        self.assertEqual([b.label for b in self.closing_view(posters[0]).children],
+                         ['Ver log de combate'])
+
+    async def test_log_de_combate_registra_turnos_narracion_pv_y_resultado(self):
+        ctx, posters = await self.fight_with_posters(turns=ko_turns())
+        document = self.history.documents[500]
+        # El log se consulta por el id de la cartelera, no del comando.
+        self.assertEqual(document['poster_id'], posters[0].id)
+        log = document['combat_log']
+        self.assertIsInstance(log, str)
+        for number in (1, 2, 3):
+            self.assertIn(f'Turno {number}', log)
+        # Los turnos aparecen en orden y el resultado cierra el log.
+        self.assertLess(log.index('Turno 1'), log.index('Turno 2'))
+        self.assertLess(log.index('Turno 2'), log.index('Turno 3'))
+        self.assertLess(log.index('Turno 3'), log.index('KO'))
+        # Narración de cada turno y PV tras el golpe.
+        self.assertIn('golpea a', log)
+        self.assertIn('responde a', log)
+        self.assertIn('remata a', log)
+        self.assertIn('PV iniciales: 100 – 100', log)
+        self.assertIn('PV: 100 – 90', log)
+        self.assertIn('PV: 90 – 0', log)
+        self.assertIn('Ernesto', log)
+
+    async def test_logs_de_combate_distintos_por_pelea_y_por_final(self):
+        ctx, posters = await self.fight_with_posters()
+        ko_log = self.history.documents[500]['combat_log']
+        # Cada cartelera apunta a su propio documento.
+        self.assertEqual(self.history.documents[500]['poster_id'], posters[0].id)
+
+        fled = [Turn(1, (10, 32), 12, '{a} golpea a {d}', defender_fled=True)]
+        ctx, posters = await self.fight_with_posters(turns=fled, message_id=501)
+        huida_log = self.history.documents[501]['combat_log']
+        self.assertEqual(self.history.documents[501]['poster_id'], posters[0].id)
+
+        self.assertNotEqual(ko_log, huida_log)
+        self.assertIn('KO', ko_log)
+        self.assertIn('huida', huida_log.lower())
+        self.assertIn('Turno 1', huida_log)
+        self.assertIn('PV: 10 – 32', huida_log)
+
+    async def test_espectador_ve_el_log_por_poster_id(self):
+        ctx, posters = await self.fight_with_posters()
+        # La vista persistente del bot recupera el log desde el historial:
+        # es el camino que sigue cualquier espectador tras expirar la vista.
+        view, = self.persistent_log_views()
+        self.assertIsNone(view.combat_log)
+        button = next(child for child in view.children
+                      if child.label == 'Ver log de combate')
+        interaction = self.spectator_interaction(posters[0])
+
+        await button.callback(interaction)
+
+        # Consulta por poster_id con proyección del log.
+        self.assertIn(({'poster_id': posters[0].id}, {'combat_log': 1}),
+                      self.history.queries)
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        interaction.response.send_message.assert_not_awaited()
+        call = interaction.followup.send.await_args
+        self.assertIn('Turno 1', call.args[0])
+        self.assertIn('KO', call.args[0])
+        self.assertIs(call.kwargs.get('ephemeral'), True)
+        self.assertIn('allowed_mentions', call.kwargs)
+
+    async def test_log_largo_se_envia_como_adjunto_txt(self):
+        narration = '{a} golpea a {d} ' + 'zorro ' * 400
+        turns = [Turn(0, (100, 90), 10, narration),
+                 Turn(1, (90, 0), 90, narration)]
+        ctx, posters = await self.fight_with_posters(turns=turns)
+        self.assertGreater(len(self.history.documents[500]['combat_log']), 2000)
+
+        view, button = self.log_button(posters[0])
+        interaction = self.spectator_interaction(posters[0])
+        await button.callback(interaction)
+
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        call = interaction.followup.send.await_args
+        self.assertIn('file', call.kwargs)
+        self.assertTrue(call.kwargs['file'].filename.endswith('.txt'))
+
+    async def test_el_boton_de_log_sigue_funcionando_tras_el_timeout(self):
+        ctx, posters = await self.fight_with_posters()
+        view, button = self.rematch_button(posters[0])
+        self.assertTrue(self.persistent_log_views())
+
+        await view.on_timeout()
+        # La vista del log queda registrada como persistente en el bot.
+        views = self.persistent_log_views()
+        self.assertTrue(views)
+        log_button = next(child for child in views[0].children
+                          if child.label == 'Ver log de combate')
+        interaction = self.spectator_interaction(posters[0])
+        await log_button.callback(interaction)
+        self.assertIn('Turno 1', interaction.followup.send.await_args.args[0])
 
     async def test_revancha_de_exhibicion_entre_humanos_convocada_por_tercero_no_da_xp(self):
         # El tercero (autor 42) convoca a dos humanos: sin XP ni en la pelea
@@ -1497,9 +1645,10 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('xp_day', rematch_doc)
         self.assertNotIn('+100 XP', self.closing_embed(posters[1]).description)
 
-        # El cierre de la revancha no ofrece otro botón: una por comando.
-        self.assertTrue(all(call.kwargs.get('view') is None
-                            for call in posters[1].edit.await_args_list))
+        # El cierre de la revancha ofrece el log, pero no otra Revancha.
+        rematch_view = self.closing_view(posters[1])
+        self.assertIn('Ver log de combate', [b.label for b in rematch_view.children])
+        self.assertNotIn('Revancha', [b.label for b in rematch_view.children])
 
     async def test_cuentas_con_mismo_apodo_quedan_distinguidas(self):
         sombra_a = fake_member(10, 'Sombra', name='sombra_a')

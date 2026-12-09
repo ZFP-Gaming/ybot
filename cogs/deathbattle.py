@@ -5,6 +5,7 @@ import re
 import secrets
 from collections import defaultdict
 from datetime import datetime, timezone
+from io import BytesIO
 
 import discord
 from discord.ext import commands
@@ -113,38 +114,56 @@ def is_bot(member):
     return getattr(member, 'bot', False)
 
 
-class RematchView(discord.ui.View):
+class CombatLogView(discord.ui.View):
+    def __init__(self, combat_log=None, *, timeout=REMATCH_TIMEOUT):
+        super().__init__(timeout=timeout)
+        self.combat_log = combat_log
+
+    @discord.ui.button(label='Ver log de combate', style=discord.ButtonStyle.secondary,
+                       custom_id='deathbattle:combat_log')
+    async def show_log(self, interaction, button):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        text = self.combat_log
+        if text is None:  # El botón persistente recupera el log después de expirar la vista o reiniciar.
+            try:
+                result = await asyncio.to_thread(interaction.client.deathbattle_history.find_one,
+                                                 {'poster_id': interaction.message.id}, {'combat_log': 1})
+                text = result.get('combat_log') if result else None
+            except PyMongoError:
+                logger.exception('No pude leer el log de la cartelera %s', interaction.message.id)
+                await interaction.followup.send('No pude consultar el log. Intenta de nuevo más tarde.', ephemeral=True)
+                return
+        if not text:
+            await interaction.followup.send('No hay un log guardado para esta pelea.', ephemeral=True)
+        elif len(text.encode('utf-16-le')) // 2 <= 2000:
+            await interaction.followup.send(text, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        else:
+            with BytesIO(text.encode('utf-8')) as data:
+                await interaction.followup.send(file=discord.File(data, filename='combate.txt'), ephemeral=True)
+
+
+class RematchView(CombatLogView):
     """Botón de Revancha del cierre: una sola por comando y sólo para los
     participantes humanos originales. Comparte el bloqueo por canal con el
     comando `pelea`, conserva rivales, orden y reglas de XP de la pelea
     original, y no menciona a nadie ni construye comandos como texto."""
 
-    def __init__(self, cog, ctx, fighters, names):
-        super().__init__(timeout=REMATCH_TIMEOUT)
+    def __init__(self, cog, ctx, fighters, names, combat_log):
+        super().__init__(combat_log)
         self.cog = cog
         self.ctx = ctx
         self.fighters = fighters
         self.names = names
         self.message = None
         self.used = False
+        # Consultar el log no prolonga el plazo de la revancha.
+        self.deadline = asyncio.get_running_loop().time() + REMATCH_TIMEOUT
         self.humans = {member.id for _, member in fighters
                        if member is not None and not is_bot(member)}
-        if self.humans:
-            button = discord.ui.Button(label='Revancha', emoji='🔁',
-                                       style=discord.ButtonStyle.primary)
-            button.callback = self.rematch
-            self.add_item(button)
-
-    @property
-    def has_rematch(self):
-        return bool(self.humans)
-
-    async def interaction_check(self, interaction):
-        if interaction.user.id not in self.humans:
-            await self._deny(interaction,
-                             'Sólo los participantes humanos de esta pelea pueden pedir la revancha.')
-            return False
-        return True
+        button = discord.ui.Button(label='Revancha', emoji='🔁',
+                                   style=discord.ButtonStyle.primary)
+        button.callback = self.rematch
+        self.add_item(button)
 
     async def _deny(self, interaction, text):
         try:
@@ -153,6 +172,12 @@ class RematchView(discord.ui.View):
             logger.warning('No pude responder al clic en Revancha')
 
     async def rematch(self, interaction):
+        if interaction.user.id not in self.humans:
+            await self._deny(interaction, 'Sólo los participantes humanos de esta pelea pueden pedir la revancha.')
+            return
+        if asyncio.get_running_loop().time() >= self.deadline:
+            await self._deny(interaction, 'Ya pasó el plazo para pedir la revancha.')
+            return
         if self.used:
             await self._deny(interaction, 'Esta pelea ya tuvo su revancha.')
             return
@@ -185,18 +210,18 @@ class RematchView(discord.ui.View):
         finally:
             await max_concurrency.release(semaphore_message)
         self.stop()
-        await self._remove_buttons()
+        await self._remove_rematch()
 
-    async def _remove_buttons(self):
+    async def _remove_rematch(self):
         if self.message is None:
             return
         try:
-            await self.message.edit(view=None)
+            await self.message.edit(view=CombatLogView(self.combat_log))
         except discord.HTTPException:
             logger.warning('No pude retirar el botón de Revancha de %s', self.ctx.message.id)
 
     async def on_timeout(self):
-        await self._remove_buttons()
+        await self._remove_rematch()
 
 
 class DeathBattle(commands.Cog):
@@ -205,6 +230,10 @@ class DeathBattle(commands.Cog):
         self.signatures = signatures
         self.champions = champions
         self._result_locks = defaultdict(asyncio.Lock)
+        self.persistent_log = CombatLogView(timeout=None)
+
+    def cog_unload(self):
+        self.persistent_log.stop()
 
     async def player_progress(self, scope, user_id):
         pipeline = xp_projection(scope, f'user:{user_id}')
@@ -302,30 +331,32 @@ class DeathBattle(commands.Cog):
         record_id = message.id if is_rematch else ctx.message.id
 
         signatures = await self.fight_signatures(battle_scope(ctx), members)
+        log_lines = [f'{labels[0]} vs. {labels[1]} · PV iniciales: {MAX_HP} – {MAX_HP}']
         for number, turn in enumerate(simulate_battle(), 1):
             await asyncio.sleep(2)
             text = turn.narrate(labels)
             if turn.damage and turn.attacker in signatures:
                 move = signatures.pop(turn.attacker)
                 text = f'✨ {labels[turn.attacker]} usa **{move}**. {text}'
+            log_lines.append(f'Turno {number} · {text} · PV: {turn.hp[0]} – {turn.hp[1]}')
             if 0 in turn.hp or turn.defender_fled:
                 ending = 'huida' if turn.defender_fled else 'KO'
                 title = f'🏆 ¡Victoria de {labels[turn.attacker]} por {ending}!'
                 embed = scoreboard(labels, turn.hp, title, f'Turno {number} · {text}')
                 final_card = await asyncio.to_thread(render_battle_card, names, avatars, loser=1 - turn.attacker)
-                view = None
-                if not is_rematch:
-                    rematch = RematchView(self, ctx, fighters, names)
-                    if rematch.has_rematch:
-                        rematch.message = message
-                        view = rematch
+                combat_log = '\n'.join([*log_lines, title])
+                if not is_rematch and any(m is not None and not is_bot(m) for m in members):
+                    view = RematchView(self, ctx, fighters, names, combat_log)
+                    view.message = message
+                else:
+                    view = CombatLogView(combat_log)
                 with final_card:
                     poster = discord.File(final_card, filename='deathbattle-final.png')
                     embed.set_image(url=f'attachment://{poster.filename}')
                     await message.edit(embed=embed, attachments=[poster], view=view)
                 await self.record_result(ctx, message, embed, fighters, turn.attacker,
                                          record_id=record_id, names=names, challenger_id=challenger_id,
-                                         turns=number, fled=turn.defender_fled)
+                                         turns=number, fled=turn.defender_fled, combat_log=combat_log)
                 if turn.defender_fled:
                     try:
                         await message.add_reaction(random.choice(('😆', '😂', '🤣', '😹', '🐔')))
@@ -335,7 +366,7 @@ class DeathBattle(commands.Cog):
             await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
 
     async def record_result(self, ctx, message, embed, fighters, winner, *,
-                            record_id, names, turns, fled, challenger_id):
+                            record_id, names, turns, fled, challenger_id, combat_log):
         members = [member for _, member in fighters]
         eligible = (all(members) and not any(is_bot(m) for m in members)
                     and members[0].id != members[1].id
@@ -349,6 +380,8 @@ class DeathBattle(commands.Cog):
             'loser': participants[1 - winner],
             'final': 'huida' if fled else 'ko',
             'turns': turns,
+            'poster_id': message.id,
+            'combat_log': combat_log,
         }
         if eligible:
             result['xp_day'] = result['finished_at'].strftime('%Y-%m-%d')
@@ -643,4 +676,6 @@ class DeathBattle(commands.Cog):
 
 
 async def setup(bot):
-    await bot.add_cog(DeathBattle(bot.deathbattle_history, bot.deathbattle_signatures, bot.deathbattle_champions))
+    cog = DeathBattle(bot.deathbattle_history, bot.deathbattle_signatures, bot.deathbattle_champions)
+    await bot.add_cog(cog)
+    bot.add_view(cog.persistent_log)
