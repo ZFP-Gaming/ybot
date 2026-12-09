@@ -2,7 +2,8 @@
 """Progresión de niveles de Death Battle (lógica pura, sin dependencias).
 
 Curva y títulos según docs/death-battle-niveles.md:
-    - Pasar del nivel L al siguiente cuesta 100 + 5 * (L - 1) XP (1 <= L < 100).
+    - El primer salto cuesta 100 XP; el coste sube de 5 en 5 hasta llegar
+      a Duelista (nivel 10) y de 45 en 45 a partir de ahí.
     - Nivel 1 con 0 XP; el excedente arrastra al nivel siguiente.
     - En nivel 100 la XP se satura en MAX_XP y no hay coste siguiente.
 
@@ -17,8 +18,10 @@ WIN_XP = 100
 DAILY_WINS = 3
 MAX_LEVEL = 100
 
-# Coste de cada salto: pasar del nivel L al siguiente cuesta 100 + 5*(L-1).
-_STEP_COSTS = tuple(100 + 5 * (level - 1) for level in range(1, MAX_LEVEL))
+_STEP_COSTS = tuple(
+    100 + 5 * (level - 1) + 40 * max(0, level - 9)
+    for level in range(1, MAX_LEVEL)
+)
 
 # XP acumulada mínima para alcanzar cada nivel 1..100 (índice 0 = nivel 1).
 _THRESHOLDS = tuple(

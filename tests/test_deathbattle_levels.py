@@ -15,7 +15,7 @@ class TestConstantes(unittest.TestCase):
     def test_valores_de_la_doc(self):
         self.assertEqual(WIN_XP, 100)
         self.assertEqual(DAILY_WINS, 3)
-        self.assertEqual(MAX_XP, 34155)
+        self.assertEqual(MAX_XP, 197955)
 
 
 class TestSaltos(unittest.TestCase):
@@ -24,8 +24,9 @@ class TestSaltos(unittest.TestCase):
         inicio = progress(0)
         self.assertEqual((inicio.level, inicio.next_cost), (1, 100))
         acumulado = 0
+        coste = 100
         for level in range(1, 100):
-            coste = 100 + 5 * (level - 1)  # fórmula de la doc, independiente
+            siguiente_coste = coste + (5 if level < 9 else 45)
             with self.subTest(level=level):
                 antes = progress(acumulado + coste - 1)
                 self.assertEqual(antes.level, level)
@@ -36,18 +37,19 @@ class TestSaltos(unittest.TestCase):
                 self.assertEqual(despues.in_level, 0)
                 self.assertEqual(
                     despues.next_cost,
-                    None if level == 99 else 100 + 5 * level)
+                    None if level == 99 else siguiente_coste)
             acumulado += coste
+            coste = siguiente_coste
         self.assertEqual(acumulado, MAX_XP)
 
     def test_ejemplos_de_la_tabla(self):
         # (nivel, título, XP acumulada mínima, victorias válidas desde cero)
         tabla = [(1, "Aspirante", 0, 0), (2, "Aspirante", 100, 1),
                  (10, "Duelista", 1080, 11),
-                 (25, "Veterano de la arena", 3780, 38),
-                 (50, "Maestro de la arena", 10780, 108),
-                 (75, "Leyenda", 20905, 210),
-                 (100, "Inmortal", 34155, 342)]
+                 (25, "Veterano de la arena", 8580, 86),
+                 (50, "Maestro de la arena", 43580, 436),
+                 (75, "Leyenda", 106705, 1068),
+                 (100, "Inmortal", 197955, 1980)]
         for level, title, xp, wins in tabla:
             with self.subTest(level=level):
                 p = progress(xp)

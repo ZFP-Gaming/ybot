@@ -12,19 +12,21 @@ El nivel cuenta la trayectoria de una persona en la arena, no sus probabilidades
 
 ## Curva del nivel 1 al 100
 
-Pasar del nivel `L` al siguiente cuesta **`100 + 5 × (L − 1)` XP**, para `1 ≤ L < 100`. La primera victoria válida sube al nivel 2; después, cada escalón cuesta solo 5 XP más que el anterior. El excedente pasa al nivel siguiente. Del 99 al 100 se necesitan 590 XP.
+La primera victoria válida sube al nivel 2. Hasta llegar a Duelista (nivel 10), cada salto cuesta 5 XP más que el anterior. A partir del salto 10 → 11, el coste aumenta de 45 en 45: ese salto cuesta 185 XP y el último, del 99 al 100, cuesta 4.190 XP. El excedente pasa al nivel siguiente.
+
+Para `1 ≤ L < 100`, el coste de pasar del nivel `L` al siguiente es `100 + 5 × (L − 1) + 40 × máx(0, L − 9)` XP.
 
 | Nivel alcanzado | Título desde ese nivel | XP acumulada mínima | Victorias válidas desde cero |
 |---:|---|---:|---:|
 | 1 | Aspirante | 0 | 0 |
 | 2 | Aspirante | 100 | 1 |
 | 10 | Duelista | 1.080 | 11 |
-| 25 | Veterano de la arena | 3.780 | 38 |
-| 50 | Maestro de la arena | 10.780 | 108 |
-| 75 | Leyenda | 20.905 | 210 |
-| 100 | Inmortal | 34.155 | 342 |
+| 25 | Veterano de la arena | 8.580 | 86 |
+| 50 | Maestro de la arena | 43.580 | 436 |
+| 75 | Leyenda | 106.705 | 1.068 |
+| 100 | Inmortal | 197.955 | 1.980 |
 
-Los títulos son cosméticos y se conservan hasta desbloquear el siguiente. En nivel 100 la XP se detiene en 34.155 (la última victoria acredita solo lo que falte); las victorias y derrotas se siguen registrando sin límite.
+Los títulos son cosméticos y se conservan hasta desbloquear el siguiente. En nivel 100 la XP se detiene en 197.955 (la última victoria acredita solo lo que falte); las victorias y derrotas se siguen registrando sin límite.
 
 ## Qué ve el jugador
 
@@ -32,6 +34,6 @@ La recompensa va en el mensaje final del combate, no en otro mensaje por turno. 
 
 > 🏆 Martina ganó por KO. +100 XP · ¡Nivel 10: Duelista!
 >
-> 20/145 XP para el nivel 11.
+> 20/185 XP para el nivel 11.
 
 `y nivel` consulta el progreso propio y `y nivel @Martina` el de otra cuenta: nivel, título, XP del tramo y cuánto falta. Al llegar a 100 se muestra «Inmortal · Nivel máximo», sin barra vacía ni promesa de nivel 101.

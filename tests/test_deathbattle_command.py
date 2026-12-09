@@ -579,11 +579,11 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.history.documents), 5)
 
     async def test_ultima_victoria_acredita_solo_el_resto(self):
-        for i in range(341):
+        for i in range(1979):
             self.record_fight(i, 'guild:99', 'user:42', f'user:{i + 1000}')
             self.history.documents[i]['xp_day'] = '2026-01-01'
-        self.assertIn('+55 XP', await self.finish_duel(999))
-        self.assertNotIn('+100 XP', await self.finish_duel(1000))
+        self.assertIn('+55 XP', await self.finish_duel(1980))
+        self.assertNotIn('+100 XP', await self.finish_duel(1981))
         text = await self.level_text()
         self.assertRegex(text.lower(), r'nivel 100\b')
         self.assertIn('Inmortal', text)
@@ -598,8 +598,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         for response in (result, text):
             self.assertRegex(response.lower(), r'nivel 10\b')
             self.assertIn('Duelista', response)
-            self.assertRegex(response, r'20\s*/\s*145')
-        self.assertIn('125', text)
+            self.assertRegex(response, r'20\s*/\s*185')
+        self.assertIn('165', text)
 
     async def test_nivel_rechaza_personajes_y_bots_sin_consultar_historial(self):
         bot = SimpleNamespace(id=123, display_name='Ybot', bot=True)
