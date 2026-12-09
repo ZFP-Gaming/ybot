@@ -5,7 +5,18 @@ import random
 import unittest
 from unittest.mock import Mock, patch
 
-from deathbattle import MAX_HP, simulate_battle
+from deathbattle import MAX_HP, _ACTIONS, _DODGES, simulate_battle
+
+
+class TestCatalogo(unittest.TestCase):
+    def test_plantillas_breves_con_ambos_rivales(self):
+        # Se mide la plantilla, no los nombres de Discord ni el sufijo de daño.
+        for texto in [accion[0] for accion in _ACTIONS] + _DODGES:
+            with self.subTest(texto=texto):
+                self.assertLessEqual(len(texto), 65)
+                frase = texto.format(a="Aldric", d="Vex")
+                self.assertIn("Aldric", frase)
+                self.assertIn("Vex", frase)
 
 
 class TestInvariantes(unittest.TestCase):

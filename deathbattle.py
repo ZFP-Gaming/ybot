@@ -32,37 +32,41 @@ _ACTIONS = [
     ("{a} golpea a {d} con un martillo encantado", 12, 21),
     # Counter-Strike
     ("{a} sorprende a {d} con un no-scope de AWP en Dust II", 18, 28),
-    ("{a} encadena tres saltos de conejo y alcanza a {d} con la Zeus x27", 10, 18),
+    ("{a} encadena tres saltos y le da a {d} con la Zeus x27", 10, 18),
     ("{a} le cobra a {d} el peaje de Banana con las Berettas dobles", 9, 17),
     # Valorant
     ("{a} falla cuatro cuchillas en el aire; la quinta encuentra a {d}", 13, 23),
-    ("{a} suelta el bot explosivo; {d} oye el pitido justo antes de que le estalle a los pies", 10, 20),
-    ("{a} marca el Golpe Orbital justo donde {d} está plantando la Spike", 16, 26),
+    ("El bot de {a} pita y le estalla a {d} en los pies", 10, 20),
+    ("{d} planta la Spike. {a} le planta un Golpe Orbital", 16, 26),
     # Dota 2
     ("{a} tira el gancho a ciegas y saca a {d} del foso de Roshan", 12, 22),
-    ("{a} espera a que caiga el último creep y descarga todo el Omnislash sobre {d}", 15, 25),
+    ("Cae el último creep. {a} le suelta el Omnislash a {d}", 15, 25),
     ("{a} le chamusca la capa a {d} con una Laguna Blade", 14, 24),
     # GTA
-    ("{a} salta una rampa de Los Santos y aterriza con la BMX encima de {d}", 8, 16),
-    ("{a} hace girar su lowrider al ritmo de Radio Los Santos y manda a volar a {d}", 11, 21),
+    ("{a} aterriza con la BMX encima de {d}", 8, 16),
+    ("{a} rebota en su lowrider y manda a volar a {d}", 11, 21),
     ("{a} le arruina a {d} la entrega de Pizza Boy con un pizzazo", 9, 17),
     # Naruto
-    ("{a} manda dos clones por delante; {d} revienta ambos y se come el Rasengan del original", 14, 24),
-    ("{a} atrapa a {d} con su sombra y se agacha; {d} imita el gesto y da de frente en el mostrador de ramen", 9, 17),
-    ("{a} suelta las pesas de los tobillos; antes de que caigan al suelo, {d} ya recibió la patada", 12, 22),
+    ("{d} tumba dos clones de {a} y se come el Rasengan", 14, 24),
+    ("{a} mueve su sombra y {d} mete la cara en el ramen", 9, 17),
+    ("{a} suelta las pesas y patea a {d} antes de que caigan", 12, 22),
+    ("{a} ahoga a {d} en una tormenta de papeles de Konan", 10, 20),
+    ("{a} despliega el Shinra Tensei y {d} sale volando por los aires", 18, 28),
+    ("{a} le lanza un Amaterasu a {d}; las llamas negras no se apagan", 14, 24),
+    ("{a} atrapa a {d} dentro de su Susanoo y lo aprieta", 16, 26),
     # Dragon Ball
-    ("{a} amaga un Kamehameha de frente, desaparece y alcanza a {d} por la espalda", 16, 26),
-    ("{a} levanta dos dedos; el disco que {d} acaba de esquivar cambia de rumbo y vuelve", 12, 22),
-    ("{a} escupe un fantasmita con su misma cara; {d} le da la mano y el saludo termina en explosión", 8, 16),
+    ("{a} amaga y le lanza a {d} un Kamehameha por la espalda", 16, 26),
+    ("{d} esquiva el disco de {a}. A la vuelta, no", 12, 22),
+    ("{d} saluda al fantasmita de {a}. ¡Bum!", 8, 16),
 ]
 _DODGES = [
     "{a} lanza un rayo arcano, pero {d} lo esquiva ágilmente",
     "{a} ataca con su espada rúnica, pero {d} se aparta a tiempo",
     "{a} lanza un frasco de ácido, pero {d} lo evita con un salto",
     "{a} asoma con la AWP, pero {d} ya cruzó las puertas de Dust II",
-    "{a} suelta el bot explosivo, pero {d} se esfuma con un dash y el bot pierde el rastro",
-    "{a} lanza el gancho, pero {d} se aparta y el gancho se lleva un creep",
-    "{a} llega derrapando desde Grove Street, pero {d} se sube al tren justo a tiempo",
+    "{d} esquiva el bot de {a} con un dash",
+    "{d} esquiva el gancho de {a}; el creep no",
+    "{a} derrapa en Grove Street; {d} escapa en tren",
 ]
 
 
