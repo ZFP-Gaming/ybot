@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 REMATCH_TIMEOUT = 300
 SECOND_SIGNATURE_LEVEL = 50
 CHAMPION_ROLE = '🇨🇱 campeón chileno'
+USER_MENTION = re.compile(r'<@!?(\d+)>')
 
 
 def battle_scope(ctx):
@@ -42,7 +43,7 @@ def display_text(name):
 
 def resolve_fighter(argument, mentions):
     name = ' '.join(argument.split())
-    mention = re.fullmatch(r'<@!?(\d+)>', name)
+    mention = USER_MENTION.fullmatch(name)
     if mention:
         member = next((m for m in mentions if m.id == int(mention[1])), None)
         if member is None:
@@ -51,6 +52,16 @@ def resolve_fighter(argument, mentions):
     if not 1 <= len(name) <= 64 or '<' in name or '>' in name:
         raise ValueError('Usa una mención de usuario o un nombre de entre 1 y 64 caracteres sin < ni >.')
     return name, None
+
+
+def resolve_battle_rival(token, mentions):
+    name = token[1:-1].strip()
+    if USER_MENTION.fullmatch(token):
+        return resolve_fighter(token, mentions)
+    # Discord también delimita roles, canales, emojis, fechas y comandos con < >.
+    if name.startswith('@') or re.fullmatch(r'#\d+|a?:\w+:\d+|t:-?\d+(?::\w)?|/[^:]+:\d+', name):
+        raise ValueError('Menciona a un usuario o escribe un personaje, por ejemplo `<la pala>`.')
+    return resolve_fighter(name, mentions)
 
 
 async def read_avatar(member):
@@ -71,9 +82,9 @@ def scoreboard(names, hp, title, narration):
 
 
 def usage(ctx):
-    return (f'Usa `{ctx.prefix}pelea @usuario` para desafiarlo, o elige dos rivales: '
-            f'`{ctx.prefix}pelea @usuario1 @usuario2` o `{ctx.prefix}pelea "Mago Lunar" Dragón`. '
-            'Pon entre comillas los nombres con espacios.')
+    return (f'Usa `{ctx.prefix}pelea @usuario` para desafiarlo. Para cada rival, '
+            'selecciona una mención de usuario o escribe un personaje entre < >. '
+            f'Ejemplo: `{ctx.prefix}pelea @ernesto <la pala>`.')
 
 
 def winrate_usage(ctx):
@@ -240,23 +251,22 @@ class DeathBattle(commands.Cog):
         return {i: display_text(secrets.choice(profiles[key])) for i, key in keys.items()
                 if profiles.get(key)}
 
-    @commands.command(aliases=['deathbattle', 'pelea'], usage='@usuario | <rival 1> <rival 2>')
+    @commands.command(aliases=['deathbattle', 'pelea'], usage='@usuario o <personaje> [segundo rival]')
     @commands.max_concurrency(1, per=commands.BucketType.channel, wait=False)
-    async def battle(self, ctx, *rivales: str):
-        """Desafía a un usuario mencionado o enfrenta a dos rivales por turnos."""
-        if len(rivales) not in (1, 2):
+    async def battle(self, ctx, *, rivales=''):
+        """Desafía a un rival o enfrenta a dos: menciona usuarios o escribe <personaje>."""
+        match = re.fullmatch(r'(<[^<>]+>)(?:\s+(<[^<>]+>))?', rivales.strip())
+        if not match:
             await ctx.send(usage(ctx))
             return
         try:
-            fighters = [resolve_fighter(arg, ctx.message.mentions) for arg in rivales]
+            fighters = [resolve_battle_rival(token, ctx.message.mentions)
+                        for token in match.groups() if token is not None]
         except ValueError as error:
             await ctx.send(str(error))
             return
 
         if len(fighters) == 1:
-            if fighters[0][1] is None:
-                await ctx.send(usage(ctx))
-                return
             fighters.insert(0, (ctx.author.display_name, ctx.author))
 
         names, members = zip(*fighters)

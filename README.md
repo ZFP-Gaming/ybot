@@ -8,7 +8,7 @@ Si el nombre no coincide con una cuenta o hay varias coincidencias, se publica c
 
 ## Death Battle
 
-Escribe `y pelea @Martina` para desafiar a Martina tú mismo. Para enfrentar a otros dos rivales, usa `y pelea @Martina @Leo` o `y pelea "Mago Lunar" Dragón`. También puedes mencionar bots o mezclar una mención y un nombre. `battle` y `deathbattle` funcionan igual. Sustituye `y` por el prefijo configurado y pon entre comillas los nombres con espacios.
+Escribe `y pelea @Martina` para desafiar a Martina tú mismo. Selecciona al usuario en las menciones de Discord: escribir `Martina` no inicia una pelea. Si el rival es un personaje, pon su nombre entre `< >`, incluso si contiene espacios: `y pelea <la pala>`. Para enfrentar a otros dos rivales, usa `y pelea @Martina @Leo`, `y pelea @ernesto <la pala>` o `y pelea <Mago Lunar> <Dragón>`. También puedes mencionar bots. `battle` y `deathbattle` funcionan igual; sustituye `y` por el prefijo configurado.
 
 Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares o iniciales, y el bot actualiza el mismo mensaje en cada turno con la jugada, el daño y la vida restante. Gana quien deje al rival en cero o lo haga huir. Si un golpe deja a un rival con entre 1 y 10 PV, tiene un 1 % de probabilidad de huir. En ese caso, el bot reacciona al mensaje con un solo emoji elegido al azar entre 😆, 😂, 🤣, 😹 y 🐔. Solo puede haber un combate a la vez por canal.
 

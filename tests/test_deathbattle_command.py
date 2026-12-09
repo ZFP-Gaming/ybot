@@ -293,11 +293,11 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(text, rf'\b{wins}\b')
         self.assertRegex(text, rf'\b{losses}\b')
 
-    async def test_duelo_narrado_con_mencion_y_nombre_entre_comillas(self):
+    async def test_duelo_narrado_con_mencion_y_personaje_entre_corchetes(self):
         avatar = Mock()
         avatar.replace.return_value.read = AsyncMock(return_value=b'')
         member = SimpleNamespace(id=123, display_name='Friday', display_avatar=avatar)
-        ctx = await self.context('y deathbattle "Mago Lunar" <@!123>', [member])
+        ctx = await self.context('y deathbattle <Mago Lunar> <@!123>', [member])
         self.assertIs(ctx.command, self.bot.get_command('battle'))
         self.assertIs(self.bot.get_command('pelea'), ctx.command)
         edits = AsyncMock()
@@ -382,6 +382,30 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         result = self.history.documents[ctx.message.id]
         self.assertEqual({result['winner']['key'], result['loser']['key']}, {'user:42', 'user:123'})
 
+    async def test_un_personaje_entre_corchetes_enfrenta_al_autor(self):
+        ctx = await self.context('y pelea <Dragón Oscuro>')
+        with patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+
+        fields = ctx.send.call_args.kwargs['embed'].fields
+        self.assertEqual([field.name for field in fields], ['Ernesto', 'Dragón Oscuro'])
+        result = self.history.documents[ctx.message.id]
+        self.assertEqual({result['winner']['key'], result['loser']['key']},
+                         {'user:42', 'name:dragón oscuro'})
+
+    async def test_dos_personajes_con_espacios_sin_comillas(self):
+        ctx = await self.context('y pelea <Mago Lunar> <Señor Dragón>')
+        with patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+
+        fields = ctx.send.call_args.kwargs['embed'].fields
+        self.assertEqual([field.name for field in fields], ['Mago Lunar', 'Señor Dragón'])
+        result = self.history.documents[ctx.message.id]
+        self.assertEqual({result['winner']['key'], result['loser']['key']},
+                         {'name:mago lunar', 'name:señor dragón'})
+
     async def test_una_automencion_no_inicia_combate(self):
         ctx = await self.context('y pelea <@!42>', [SimpleNamespace(id=42, display_name='Ernesto')])
         await ctx.command.invoke(ctx)
@@ -389,9 +413,29 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.history.updates, [])
 
     async def test_entradas_invalidas_no_inician_combate(self):
-        for args in ('', 'Solo', '<@123>', 'Un Nombre Dragón', 'Luna luna', '<@123> Dragón'):
+        rival = SimpleNamespace(id=123, display_name='Martina')
+        cases = [
+            ('', ()),                          # Sin rivales.
+            ('Solo', ()),                      # Nombre suelto sin corchetes.
+            ('Un Nombre Dragón', ()),           # Nombres sueltos con espacios.
+            ('Luna luna', ()),
+            ('<@123>', ()),                    # Mención que no viene en el mensaje.
+            ('<@999>', (rival,)),              # Mención de un id no mencionado.
+            ('<@123> Dragón', (rival,)),        # Mixto: mención + nombre suelto.
+            ('Dragón <@123>', (rival,)),       # Mixto: nombre suelto + mención.
+            ('<Luna> Sol', ()),                # Mixto: personaje + nombre suelto.
+            ('"<Mago Lunar>" <@!123>', (rival,)),  # Personaje entrecomillado ya no vale.
+            ('<Mago Lunar', ()),               # Corchete sin cerrar.
+            ('Mago Lunar>', ()),               # Cierre sin apertura.
+            ('<>', ()),                        # Personaje vacío.
+            ('<   >', ()),                     # Personaje de solo espacios.
+            ('<A> <B> <C>', ()),               # Tres rivales.
+            ('<Mago Lunar> <@999>', ()),       # Segundo rival con mención inválida.
+            ('<@123> <@123>', (rival,)),       # La misma mención dos veces.
+        ]
+        for args, mentions in cases:
             with self.subTest(args=args):
-                ctx = await self.context(f'y battle {args}')
+                ctx = await self.context(('y battle ' + args).strip(), mentions)
                 await ctx.command.invoke(ctx)
                 ctx.send.assert_awaited_once()
                 self.assertTrue(ctx.send.call_args.args[0])
@@ -399,7 +443,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.history.updates, [])
 
     async def test_canal_ocupado_se_libera_aun_si_se_borra_el_mensaje(self):
-        ctx = await self.context('y battle A B')
+        ctx = await self.context('y battle <A> <B>')
         started = asyncio.Event()
         resume = asyncio.Event()
 
@@ -413,7 +457,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             active = asyncio.create_task(ctx.command.invoke(ctx))
             try:
                 await asyncio.wait_for(started.wait(), timeout=3)
-                other = await self.context('y battle C D')
+                other = await self.context('y battle <C> <D>')
                 with self.assertRaises(commands.MaxConcurrencyReached):
                     await other.command.invoke(other)
             finally:
@@ -427,7 +471,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         avatar = Mock()
         avatar.replace.return_value.read = AsyncMock(return_value=b'')
         member = SimpleNamespace(id=123, display_name='Friday', display_avatar=avatar)
-        ctx = await self.context('y deathbattle "Mago Lunar" <@!123>', [member])
+        ctx = await self.context('y deathbattle <Mago Lunar> <@!123>', [member])
         edits = AsyncMock()
         ctx.send.return_value.edit = edits
         with patch('cogs.deathbattle.simulate_battle', return_value=ko_turns()), \
@@ -456,7 +500,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.send.return_value.add_reaction.assert_not_awaited()
 
     async def test_huida_anuncia_y_registra_al_ganador_con_una_reaccion(self):
-        ctx = await self.context('y pelea Luna Sol')
+        ctx = await self.context('y pelea <Luna> <Sol>')
         turn = Turn(1, (10, 32), 12, '{a} golpea a {d}', defender_fled=True)
         with patch('cogs.deathbattle.simulate_battle', return_value=[turn]), \
              patch('cogs.deathbattle.random.choice', side_effect=lambda pool: pool[-1]) as choose, \
@@ -483,7 +527,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         avatar.replace.return_value.read = AsyncMock(return_value=b'')
         member = SimpleNamespace(id=123, display_name='Friday', display_avatar=avatar)
         guild = self.guild()
-        ctx = await self.context('y deathbattle "Mago Lunar" <@!123>', [member], guild=guild)
+        ctx = await self.context('y deathbattle <Mago Lunar> <@!123>', [member], guild=guild)
         ctx.send.return_value.edit = AsyncMock()
         with patch('cogs.deathbattle.simulate_battle', return_value=ko_turns()), \
              patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
@@ -1089,7 +1133,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_exhibiciones_historial_antiguo_y_reintentos_no_otorgan_xp_extra(self):
         self.record_fight('old', 'guild:99', 'user:42', 'user:123')
         for message_id, args, bot_rival in [(1, '<@123>', True), (2, '<@123> <@456>', False),
-                                             (3, '<@123> Dragón', False)]:
+                                             (3, '<@123> <Dragón>', False)]:
             result = await self.finish_duel(message_id, args=args, bot_rival=bot_rival)
             self.assertNotIn('+100 XP', result)
         self.assertRegex((await self.level_text()).lower(), r'nivel 1\b')
@@ -1226,7 +1270,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
                       self.closing_embed(posters[0]).description)
 
         fled = [Turn(1, (10, 32), 12, '{a} golpea a {d}', defender_fled=True)]
-        ctx, posters = await self.fight_with_posters(args='Luna Sol', mentions=[],
+        ctx, posters = await self.fight_with_posters(args='<Luna> <Sol>', mentions=[],
                                                      turns=fled, message_id=501)
         self.assertIn('Historial cara a cara: Luna 0 – 1 Sol',
                       self.closing_embed(posters[0]).description)
@@ -1263,12 +1307,12 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_boton_revancha_solo_con_participantes_humanos(self):
         # Dos personajes sin cuentas: cierre sin botón.
-        ctx, posters = await self.fight_with_posters(args='Luna Sol', mentions=[])
+        ctx, posters = await self.fight_with_posters(args='<Luna> <Sol>', mentions=[])
         self.assertTrue(all(call.kwargs.get('view') is None
                             for call in posters[0].edit.await_args_list))
 
         # Una cuenta humana involucrada: botón de Revancha en el cierre.
-        ctx, posters = await self.fight_with_posters(args='<@123> Dragón', message_id=501)
+        ctx, posters = await self.fight_with_posters(args='<@123> <Dragón>', message_id=501)
         view, button = self.rematch_button(posters[0])
         self.assertEqual(button.label, 'Revancha')
         self.assertEqual(view.humans, {123})
@@ -1324,7 +1368,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         posters[0].edit.assert_any_await(view=None)
 
     async def test_revancha_de_exhibicion_no_otorga_xp(self):
-        ctx, posters = await self.fight_with_posters(args='<@123> Dragón')
+        ctx, posters = await self.fight_with_posters(args='<@123> <Dragón>')
         view, button = self.rematch_button(posters[0])
         martina = self.martina_of(ctx)
 
@@ -1380,7 +1424,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             rematch = asyncio.create_task(button.callback(interaction))
             try:
                 await asyncio.wait_for(started.wait(), timeout=3)
-                other = await self.context('y pelea C D', guild=self.guild())
+                other = await self.context('y pelea <C> <D>', guild=self.guild())
                 other.channel.id = ctx.channel.id
                 with self.assertRaises(commands.MaxConcurrencyReached):
                     await other.command.invoke(other)
