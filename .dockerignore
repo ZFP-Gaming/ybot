@@ -3,6 +3,8 @@
 !bot.py
 !battle_card.py
 !deathbattle.py
+!deathbattle_levels.py
+!leaderboard.py
 !echo_mentions.py
 !voice_connection.py
 !cogs/

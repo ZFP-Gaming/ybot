@@ -10,6 +10,7 @@ from pymongo.errors import PyMongoError
 
 from battle_card import render_battle_card
 from deathbattle import MAX_HP, simulate_battle
+from deathbattle_levels import DAILY_WINS, WIN_XP, progress
 from leaderboard import ranking_badge, ranking_embed
 
 logger = logging.getLogger(__name__)
@@ -68,9 +69,31 @@ def winrate_usage(ctx):
             f'`{ctx.prefix}winrate "Mago Lunar"`.')
 
 
+def nivel_usage(ctx):
+    return f'Uso: `{ctx.prefix}nivel` o `{ctx.prefix}nivel @usuario`.'
+
+
+def xp_projection(scope, winner_key):
+    """Pipeline que agrupa las victorias con XP del ganador por rival y día UTC."""
+    return [
+        {'$match': {'scope': scope, 'winner.key': winner_key, 'xp_day': {'$exists': True}}},
+        {'$group': {'_id': {'loser': '$loser.key', 'day': '$xp_day'}, 'wins': {'$sum': 1}}},
+    ]
+
+
+def projected_xp(rows):
+    """XP bruta de una proyección: como máximo DAILY_WINS victorias por grupo."""
+    return sum(min(DAILY_WINS, row['wins']) * WIN_XP for row in rows)
+
+
+def is_bot(member):
+    return getattr(member, 'bot', False)
+
+
 class DeathBattle(commands.Cog):
     def __init__(self, history):
         self.history = history
+        self._xp_lock = asyncio.Lock()
 
     @commands.command(aliases=['deathbattle', 'pelea'], usage='@usuario | <rival 1> <rival 2>')
     @commands.max_concurrency(1, per=commands.BucketType.channel, wait=False)
@@ -120,7 +143,7 @@ class DeathBattle(commands.Cog):
                     poster = discord.File(final_card, filename='deathbattle-final.png')
                     embed.set_image(url=f'attachment://{poster.filename}')
                     await message.edit(embed=embed, attachments=[poster])
-                await self.record_result(ctx, fighters, turn.attacker)
+                await self.record_result(ctx, message, embed, fighters, turn.attacker)
                 if turn.defender_fled:
                     try:
                         await message.add_reaction(random.choice(('😆', '😂', '🤣', '😹', '🐔')))
@@ -129,7 +152,11 @@ class DeathBattle(commands.Cog):
                 return
             await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
 
-    async def record_result(self, ctx, fighters, winner):
+    async def record_result(self, ctx, message, embed, fighters, winner):
+        members = [member for _, member in fighters]
+        eligible = (all(members) and not any(is_bot(m) for m in members)
+                    and members[0].id != members[1].id
+                    and ctx.author.id in (member.id for member in members))
         participants = [{'key': fighter_key(name, member), 'name': name} for name, member in fighters]
         result = {
             'scope': battle_scope(ctx),
@@ -137,12 +164,106 @@ class DeathBattle(commands.Cog):
             'winner': participants[winner],
             'loser': participants[1 - winner],
         }
+        if eligible:
+            result['xp_day'] = result['finished_at'].strftime('%Y-%m-%d')
+        reward = None
         try:
-            await asyncio.to_thread(self.history.update_one, {'_id': ctx.message.id},
-                                    {'$setOnInsert': result}, upsert=True)
+            async with self._xp_lock:
+                outcome = await asyncio.to_thread(
+                    self.history.update_one, {'_id': ctx.message.id},
+                    {'$setOnInsert': result}, upsert=True)
+                if outcome.upserted_id is not None and eligible:
+                    reward = await self.reward_text(ctx, result)
         except PyMongoError:
             logger.exception('Error al guardar la pelea %s', ctx.message.id)
             await ctx.send('Terminó la pelea, pero no pude confirmar que se guardara el resultado.')
+            return
+        if reward is None:
+            return
+        embed.description = f'{embed.description}\n{reward}'
+        try:
+            await message.edit(embed=embed)
+        except discord.HTTPException:
+            logger.warning('No pude anunciar la XP de la pelea %s', ctx.message.id)
+
+    async def reward_text(self, ctx, result):
+        """Calcula el texto de recompensa de una victoria recién insertada.
+
+        Devuelve None si no hay nada que anunciar (error de Mongo, grupo
+        ausente o sin cambios de XP). El lock lo sostiene quien llama.
+        """
+        pipeline = xp_projection(result['scope'], result['winner']['key'])
+        try:
+            rows = await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
+        except PyMongoError:
+            logger.exception('Error al proyectar la XP de la pelea %s', ctx.message.id)
+            return None  # El resultado quedó guardado, pero no se anuncia XP sin confirmarla.
+        group = (result['loser']['key'], result['xp_day'])
+        count = next((row['wins'] for row in rows
+                      if (row['_id']['loser'], row['_id']['day']) == group), 0)
+        if count == 0:
+            return None
+        # Quita virtualmente esta victoria del grupo para calcular la XP anterior.
+        raw_after = projected_xp(rows)
+        raw_before = raw_after - (WIN_XP if 1 <= count <= DAILY_WINS else 0)
+        before = progress(raw_before)  # progress ya satura en MAX_XP.
+        after = progress(raw_after)
+        lines = []
+        if after.xp > before.xp:
+            lines.append(f'+{after.xp - before.xp} XP')
+            if after.level > before.level:
+                lines.append(f'¡Nivel {after.level}: {after.title}!')
+            if after.next_cost is None:
+                lines.append('Inmortal · Nivel máximo')
+            else:
+                lines.append(f'{after.in_level}/{after.in_level + after.next_cost} XP '
+                             f'para el nivel {after.level + 1}.')
+        elif count > DAILY_WINS:
+            lines.append(f'Esta victoria no da XP: ya superaste el límite de {DAILY_WINS} '
+                         f'victorias contra {display_text(result["loser"]["name"])} '
+                         f'hoy (día UTC {result["xp_day"]}).')
+        else:
+            lines.append('Nivel máximo: esta victoria no da más XP.')
+        return ' · '.join(lines)
+
+    @commands.command(usage='[@usuario]')
+    async def nivel(self, ctx, *jugador: str):
+        """Muestra tu nivel de Death Battle; con mención, el de otra cuenta."""
+        if len(jugador) > 1:
+            await ctx.send(nivel_usage(ctx))
+            return
+        if jugador:
+            try:
+                name, member = resolve_fighter(jugador[0], ctx.message.mentions)
+            except ValueError as error:
+                await ctx.send(str(error))
+                return
+            if member is None:
+                await ctx.send('El nivel solo se consulta para cuentas de usuario. '
+                               f'Menciona a alguien con @. {nivel_usage(ctx)}')
+                return
+            if is_bot(member):
+                await ctx.send('El nivel solo se consulta para cuentas humanas, no para bots.')
+                return
+        else:
+            name, member = ctx.author.display_name, ctx.author
+        pipeline = xp_projection(battle_scope(ctx), fighter_key(name, member))
+        try:
+            rows = await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
+        except PyMongoError:
+            logger.exception('Error al consultar la XP de Death Battle')
+            await ctx.send('No pude consultar el historial. Intenta de nuevo más tarde.')
+            return
+        estado = progress(projected_xp(rows))
+        if estado.next_cost is None:
+            text = (f'{display_text(name)}: Nivel {estado.level} · {estado.title} · '
+                    f'Nivel máximo ({estado.xp} XP).')
+        else:
+            text = (f'{display_text(name)}: Nivel {estado.level} · {estado.title} · '
+                    f'{estado.in_level}/{estado.in_level + estado.next_cost} XP '
+                    f'para el nivel {estado.level + 1} '
+                    f'(te faltan {estado.next_cost} XP; {estado.xp} XP en total).')
+        await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(usage='[@usuario o "personaje"]')
     async def winrate(self, ctx, *jugador: str):
@@ -215,6 +336,13 @@ class DeathBattle(commands.Cog):
     async def winrate_error(self, ctx, error):
         if isinstance(error, commands.ArgumentParsingError):
             await ctx.send(winrate_usage(ctx))
+        else:
+            raise error
+
+    @nivel.error
+    async def nivel_error(self, ctx, error):
+        if isinstance(error, commands.ArgumentParsingError):
+            await ctx.send(nivel_usage(ctx))
         else:
             raise error
 

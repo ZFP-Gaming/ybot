@@ -24,6 +24,12 @@ Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. 
 
 Cada victoria anunciada por KO o huida se guarda con su fecha, ganador y perdedor en la colección `bot.deathbattle_history` de MongoDB. Las estadísticas abarcan los canales del mismo servidor; en mensajes privados solo cuentan las peleas de esa conversación. No se incluyen peleas anteriores a la incorporación del historial ni combates interrumpidos antes del resultado.
 
+### Experiencia y niveles
+
+Usa `y nivel` para ver tu progreso o `y nivel @Martina` para consultar el suyo. Si desafías a otra persona, quien gane recibe **100 XP**, tanto por KO como por huida. Solo dan XP las primeras tres victorias contra el mismo rival por día UTC. Los duelos con bots, personajes o dos terceros siguen contando para `y winrate` y `y top`, pero no dan XP.
+
+La primera victoria válida te lleva al nivel 2. El nivel máximo es **100 · Inmortal**; los títulos no cambian las probabilidades de ganar. El progreso es propio de cada servidor o conversación privada y no incluye victorias previas a la activación de los niveles. Consulta la [curva de XP y los títulos](docs/death-battle-niveles.md).
+
 ## Instalación en un VPS con Docker Compose
 
 Configura `.env` en la carpeta del proyecto y limita sus permisos con `chmod 600 .env`. Usa `MONGO_URL` para la URI de MongoDB Atlas; la base del bot se llama `bot`. Autoriza la IP de salida del VPS en la lista de acceso del proyecto de Atlas. No subas `.env` al repositorio.

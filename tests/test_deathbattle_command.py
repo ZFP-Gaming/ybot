@@ -2,6 +2,7 @@ import asyncio
 import random
 import re
 import unittest
+from datetime import datetime, timezone
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -60,9 +61,11 @@ class FakeHistoryCollection:
         for stage in pipeline:
             operation, spec = next(iter(stage.items()))
             if operation == '$match':
-                documents = [document for document in documents
-                             if all(_dig(document, key) == expected
-                                    for key, expected in spec.items())]
+                documents = [document for document in documents if all(
+                    (key in document) == expected['$exists']
+                    if isinstance(expected, dict) and '$exists' in expected
+                    else _dig(document, key) == expected
+                    for key, expected in spec.items())]
             elif operation == '$group':
                 documents = self._group(documents, spec)
             elif operation == '$sort':
@@ -77,13 +80,15 @@ class FakeHistoryCollection:
 
     @staticmethod
     def _group(documents, spec):
-        id_path = spec['_id'][1:]  # '$winner.key' -> 'winner.key'
+        identity = spec['_id']
         buckets = {}
         for document in documents:
-            buckets.setdefault(_dig(document, id_path), []).append(document)
+            key = (tuple((alias, _dig(document, path[1:])) for alias, path in identity.items())
+                   if isinstance(identity, dict) else _dig(document, identity[1:]))
+            buckets.setdefault(key, []).append(document)
         rows = []
         for key, members in buckets.items():
-            row = {'_id': key}
+            row = {'_id': dict(key) if isinstance(identity, dict) else key}
             for field, expression in spec.items():
                 if field == '_id':
                     continue
@@ -324,13 +329,17 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(document['scope'], 'guild:99')
 
     async def test_combate_interrumpido_no_registra_historial(self):
-        ctx = await self.context('y battle A B')
+        rival = SimpleNamespace(id=123, display_name='Martina', bot=False)
+        ctx = await self.context('y pelea <@123>', [rival])
 
         async def edit(**kwargs):
             raise RuntimeError('mensaje eliminado')
 
         ctx.send.return_value.edit = edit
-        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+        turn = Turn(0, (40, 0), 12, '{a} golpea a {d}')
+        with patch('cogs.deathbattle.simulate_battle', return_value=[turn]), \
+             patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
             with self.assertRaises(commands.CommandInvokeError):
                 await ctx.command.invoke(ctx)
         self.assertEqual(self.history.updates, [])
@@ -499,3 +508,132 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
 
         ctx.send.assert_awaited_once()
         self.assertIn('No pude consultar el historial', self.sent_text(ctx))
+
+    async def finish_duel(self, message_id, *, winner=0, fled=False, channel=7,
+                          args='<@123>', bot_rival=False):
+        rival = SimpleNamespace(id=123, display_name='Martina', bot=bot_rival)
+        other = SimpleNamespace(id=456, display_name='Leo', bot=False)
+        ctx = await self.context('y pelea ' + args, [rival, other], guild=SimpleNamespace(id=99))
+        ctx.message.id = message_id
+        ctx.channel.id = channel
+        ctx.author.bot = False
+        hp = [40, 40]
+        hp[1 - winner] = 5 if fled else 0
+        turn = Turn(winner, tuple(hp), 12, '{a} golpea a {d}', defender_fled=fled)
+        with patch('cogs.deathbattle.simulate_battle', return_value=[turn]), \
+             patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
+             patch('cogs.deathbattle.render_battle_card', side_effect=lambda *a, **kw: BytesIO(b'card')), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+        # La recompensa debe aparecer en el tablero existente, no en otro mensaje.
+        ctx.send.assert_awaited_once()
+        return str(ctx.send.return_value.edit.await_args.kwargs['embed'].to_dict())
+
+    async def level_text(self, args='', guild_id=99, mentions=()):
+        guild = SimpleNamespace(id=guild_id) if guild_id is not None else None
+        ctx = await self.context(('y nivel ' + args).strip(), mentions, guild=guild)
+        await ctx.command.invoke(ctx)
+        ctx.send.assert_awaited_once()
+        return self.sent_text(ctx)
+
+    async def test_nivel_premia_a_quien_recibe_el_desafio_incluso_por_huida(self):
+        result = await self.finish_duel(1, winner=1, fled=True)
+        self.assertIn('+100 XP', result)
+        self.assertRegex(result.lower(), r'nivel 2\b')
+        self.assertRegex((await self.level_text()).lower(), r'nivel 1\b')
+        renamed = SimpleNamespace(id=123, display_name='Luna', bot=False)
+        text = await self.level_text('<@!123>', mentions=[renamed])
+        self.assertIn('Luna', text)
+        self.assertRegex(text.lower(), r'nivel 2\b')
+        for scope in [100, None]:
+            self.assertRegex((await self.level_text('<@123>', scope, [renamed])).lower(), r'nivel 1\b')
+
+    async def test_limite_utc_cruza_canales_y_no_borra_victorias(self):
+        async def finish_on(day, message_id, **kwargs):
+            with patch('cogs.deathbattle.datetime', wraps=datetime) as clock:
+                clock.now.return_value = datetime(2026, 12, day, tzinfo=timezone.utc)
+                return await self.finish_duel(message_id, **kwargs)
+
+        for message_id in [1, 2, 3]:
+            self.assertIn('+100 XP', await finish_on(8, message_id))
+        fourth = await finish_on(8, 4, channel=8)
+        self.assertNotIn('+100 XP', fourth)
+        self.assertIn('UTC', fourth)
+        self.assertIn('+100 XP', await finish_on(8, 5, args='<@456>'))
+        self.assertIn('+100 XP', await finish_on(9, 6))
+        self.assertEqual(len(self.history.documents), 6)
+        self.assertRegex((await self.level_text()).lower(), r'nivel 5\b')  # 500 XP
+
+    async def test_exhibiciones_historial_antiguo_y_reintentos_no_otorgan_xp_extra(self):
+        self.record_fight('old', 'guild:99', 'user:42', 'user:123')
+        for message_id, args, bot_rival in [(1, '<@123>', True), (2, '<@123> <@456>', False),
+                                             (3, '<@123> Dragón', False)]:
+            result = await self.finish_duel(message_id, args=args, bot_rival=bot_rival)
+            self.assertNotIn('+100 XP', result)
+        self.assertRegex((await self.level_text()).lower(), r'nivel 1\b')
+        self.assertIn('+100 XP', await self.finish_duel(4))
+        self.assertNotIn('+100 XP', await self.finish_duel(4))
+        text = await self.level_text()
+        self.assertRegex(text.lower(), r'nivel 2\b')
+        self.assertRegex(text, r'\b0\s*/\s*105\b')
+        self.assertEqual(len(self.history.documents), 5)
+
+    async def test_ultima_victoria_acredita_solo_el_resto(self):
+        for i in range(341):
+            self.record_fight(i, 'guild:99', 'user:42', f'user:{i + 1000}')
+            self.history.documents[i]['xp_day'] = '2026-01-01'
+        self.assertIn('+55 XP', await self.finish_duel(999))
+        self.assertNotIn('+100 XP', await self.finish_duel(1000))
+        text = await self.level_text()
+        self.assertRegex(text.lower(), r'nivel 100\b')
+        self.assertIn('Inmortal', text)
+        self.assertNotIn('101', text)
+
+    async def test_nivel_muestra_progreso_del_tramo_y_xp_restante(self):
+        for i in range(10):
+            self.record_fight(i, 'guild:99', 'user:42', f'user:{1000 + i}')
+            self.history.documents[i]['xp_day'] = '2026-01-01'
+        result = await self.finish_duel(999)
+        text = await self.level_text()
+        for response in (result, text):
+            self.assertRegex(response.lower(), r'nivel 10\b')
+            self.assertIn('Duelista', response)
+            self.assertRegex(response, r'20\s*/\s*145')
+        self.assertIn('125', text)
+
+    async def test_nivel_rechaza_personajes_y_bots_sin_consultar_historial(self):
+        bot = SimpleNamespace(id=123, display_name='Ybot', bot=True)
+        for args, mentions in [('Dragón', []), ('<@123>', [bot]), ('a b', [])]:
+            text = await self.level_text(args, mentions=mentions)
+            self.assertTrue(text)
+            self.assertNotIn('Aspirante', text)
+        self.assertEqual(self.history.aggregations, [])
+
+    async def test_no_anuncia_premio_si_no_puede_leer_la_xp(self):
+        self.history.aggregate = Mock(side_effect=PyMongoError('sin conexión'))
+        with self.assertLogs('cogs.deathbattle', level='ERROR'):
+            result = await self.finish_duel(1)
+            text = await self.level_text()
+        self.assertNotIn('+100 XP', result)
+        self.assertNotIn('Aspirante', text)
+        self.assertIn('xp_day', self.history.documents[1])
+
+    async def test_victorias_simultaneas_en_canales_distintos_comparten_cupo(self):
+        rival = SimpleNamespace(id=123, display_name='Martina', bot=False)
+        contexts = [await self.context('y pelea <@123>', [rival], guild=SimpleNamespace(id=99))
+                    for _ in range(4)]
+        for i, ctx in enumerate(contexts):
+            ctx.message.id = 200 + i
+            ctx.channel.id = 7 + i
+            ctx.author.bot = False
+        turn = Turn(0, (40, 0), 12, '{a} golpea a {d}')
+        with patch('cogs.deathbattle.simulate_battle', return_value=[turn]), \
+             patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
+             patch('cogs.deathbattle.render_battle_card', side_effect=lambda *a, **kw: BytesIO(b'card')), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await asyncio.gather(*(ctx.command.invoke(ctx) for ctx in contexts))
+        outcomes = [str(ctx.send.return_value.edit.await_args.kwargs['embed'].to_dict())
+                    for ctx in contexts]
+        self.assertEqual(sum('+100 XP' in text for text in outcomes), 3)
+        self.assertEqual(sum('UTC' in text for text in outcomes), 1)
+        self.assertEqual(len(self.history.documents), 4)
