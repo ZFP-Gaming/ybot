@@ -2,6 +2,7 @@ import asyncio
 import logging
 import random
 import re
+import secrets
 from datetime import datetime, timezone
 
 import discord
@@ -12,10 +13,12 @@ from battle_card import render_battle_card
 from deathbattle import MAX_HP, simulate_battle
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
 from leaderboard import ranking_badge, send_ranking
+from signature_editor import SignatureEditor
 
 logger = logging.getLogger(__name__)
 
 REMATCH_TIMEOUT = 300
+SECOND_SIGNATURE_LEVEL = 50
 
 
 def battle_scope(ctx):
@@ -24,6 +27,10 @@ def battle_scope(ctx):
 
 def fighter_key(name, member):
     return f'user:{member.id}' if member is not None else f'name:{name.casefold()}'
+
+
+def signature_key(scope, user_id):
+    return f'{scope}:user:{user_id}'
 
 
 def display_text(name):
@@ -180,9 +187,55 @@ class RematchView(discord.ui.View):
 
 
 class DeathBattle(commands.Cog):
-    def __init__(self, history):
+    def __init__(self, history, signatures):
         self.history = history
+        self.signatures = signatures
         self._xp_lock = asyncio.Lock()
+
+    async def player_progress(self, scope, user_id):
+        pipeline = xp_projection(scope, f'user:{user_id}')
+        rows = await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
+        return progress(projected_xp(rows))
+
+    @commands.command(aliases=['firma', 'signature', 'signaturemove'])
+    async def personalizar(self, ctx):
+        """Abre el editor de tus movimientos personales de Death Battle."""
+        scope, user_id = battle_scope(ctx), ctx.author.id
+        key = signature_key(scope, user_id)
+        try:
+            estado, profile = await asyncio.gather(
+                self.player_progress(scope, user_id),
+                asyncio.to_thread(self.signatures.find_one, {'_id': key}))
+        except PyMongoError:
+            logger.exception('Error al abrir el editor de movimientos')
+            await ctx.send('No pude consultar tus movimientos. Intenta de nuevo más tarde.')
+            return
+        slots = 2 if estado.level >= SECOND_SIGNATURE_LEVEL else 1
+
+        async def save(names):
+            await asyncio.to_thread(self.signatures.update_one, {'_id': key},
+                                    {'$set': {'moves': names[:slots]}}, upsert=True)
+
+        hint = ('Puedes nombrar dos movimientos.' if slots == 2 else
+                f'Puedes nombrar un movimiento. El segundo se desbloquea en el nivel {SECOND_SIGNATURE_LEVEL}.')
+        names = profile['moves'] if profile else []
+        await ctx.send(hint, view=SignatureEditor(user_id, names, slots, save))
+
+    async def fight_signatures(self, scope, members):
+        keys = {i: signature_key(scope, m.id) for i, m in enumerate(members)
+                if m is not None and not is_bot(m)}
+        if not keys:
+            return {}
+        query = {'_id': {'$in': list(keys.values())}}
+        try:
+            profiles = await asyncio.to_thread(
+                lambda: {p['_id']: p['moves'] for p in self.signatures.find(query)})
+        except PyMongoError:
+            logger.exception('Error al consultar movimientos; la pelea continúa sin ellos')
+            return {}
+        # El sorteo del nombre no consume el generador que decide los turnos del combate.
+        return {i: display_text(secrets.choice(profiles[key])) for i, key in keys.items()
+                if profiles.get(key)}
 
     @commands.command(aliases=['deathbattle', 'pelea'], usage='@usuario | <rival 1> <rival 2>')
     @commands.max_concurrency(1, per=commands.BucketType.channel, wait=False)
@@ -240,9 +293,13 @@ class DeathBattle(commands.Cog):
         rematch = RematchView(self, ctx, fighters, names)
         rematch.message = message
 
+        signatures = await self.fight_signatures(battle_scope(ctx), members)
         for number, turn in enumerate(simulate_battle(), 1):
             await asyncio.sleep(2)
             text = turn.narrate(labels)
+            if turn.damage and turn.attacker in signatures:
+                move = signatures.pop(turn.attacker)
+                text = f'✨ {labels[turn.attacker]} usa **{move}**. {text}'
             if 0 in turn.hp or turn.defender_fled:
                 ending = 'huida' if turn.defender_fled else 'KO'
                 title = f'🏆 ¡Victoria de {labels[turn.attacker]} por {ending}!'
@@ -353,6 +410,8 @@ class DeathBattle(commands.Cog):
             lines.append(f'+{after.xp - before.xp} XP')
             if after.level > before.level:
                 lines.append(f'¡Nivel {after.level}: {after.title}!')
+                if before.level < SECOND_SIGNATURE_LEVEL <= after.level:
+                    lines.append(f'¡Desbloqueaste tu segundo movimiento! Usa `{ctx.prefix}personalizar`.')
             if after.next_cost is None:
                 lines.append('Inmortal · Nivel máximo')
             else:
@@ -387,14 +446,12 @@ class DeathBattle(commands.Cog):
                 return
         else:
             name, member = ctx.author.display_name, ctx.author
-        pipeline = xp_projection(battle_scope(ctx), fighter_key(name, member))
         try:
-            rows = await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
+            estado = await self.player_progress(battle_scope(ctx), member.id)
         except PyMongoError:
             logger.exception('Error al consultar la XP de Death Battle')
             await ctx.send('No pude consultar el historial. Intenta de nuevo más tarde.')
             return
-        estado = progress(projected_xp(rows))
         if estado.next_cost is None:
             text = (f'{display_text(name)}: Nivel {estado.level} · {estado.title} · '
                     f'Nivel máximo ({estado.xp} XP).')
@@ -495,4 +552,4 @@ class DeathBattle(commands.Cog):
 
 
 async def setup(bot):
-    await bot.add_cog(DeathBattle(bot.deathbattle_history))
+    await bot.add_cog(DeathBattle(bot.deathbattle_history, bot.deathbattle_signatures))

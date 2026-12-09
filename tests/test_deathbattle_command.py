@@ -12,6 +12,7 @@ import discord
 from discord.ext import commands
 from PIL import Image
 from deathbattle import Turn, simulate_battle
+from deathbattle_levels import WIN_XP, progress
 from pymongo.errors import PyMongoError
 
 
@@ -115,6 +116,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.bot.close)
         self.history = FakeHistoryCollection()
         self.bot.deathbattle_history = self.history  # Se inyecta antes de cargar la extensión.
+        self.signatures = self.bot.deathbattle_signatures = Mock()
+        self.signatures.find.return_value = []
+        self.signatures.find_one.return_value = None
         await self.bot.load_extension('cogs.deathbattle')
         self.bot._connection.user = SimpleNamespace(id=1)
         # Las pruebas de KO usan un duelo reproducible.
@@ -574,6 +578,62 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(text.lower(), r'nivel 2\b')
         for scope in [100, None]:
             self.assertRegex((await self.level_text('<@123>', scope, [renamed])).lower(), r'nivel 1\b')
+
+    async def test_firma_desbloquea_el_segundo_nombre_al_llegar_a_50_en_ese_scope(self):
+        guild = SimpleNamespace(id=99)
+
+        async def open_editor(scope):
+            ctx = await self.context('y personalizar', guild=scope)
+            self.assertEqual(ctx.command.name, 'personalizar')
+            self.assertIs(ctx.command, self.bot.get_command('firma'))
+            with patch('cogs.deathbattle.SignatureEditor') as editor:
+                await ctx.command.invoke(ctx)
+            return editor.call_args.args
+
+        wins = 0
+        while progress((wins + 1) * WIN_XP).level < 50:
+            self.record_fight(wins, 'guild:99', 'user:42', f'user:{wins + 1000}')
+            self.history.documents[wins]['xp_day'] = '2026-01-01'
+            wins += 1
+        self.assertEqual(progress(wins * WIN_XP).level, 49)
+        owner, names, slots, _ = await open_editor(guild)
+        self.assertEqual((owner, names, slots), (42, [], 1))
+        self.assertIn('segundo movimiento', await self.finish_duel(10000))
+        self.signatures.find_one.return_value = {'moves': ['Golpe lunar']}
+        owner, names, slots, save = await open_editor(guild)
+        self.assertEqual((owner, names, slots), (42, ['Golpe lunar'], 2))
+        await save(['Golpe lunar', 'Aurora'])
+        self.signatures.update_one.assert_called_once_with(
+            {'_id': 'guild:99:user:42'}, {'$set': {'moves': ['Golpe lunar', 'Aurora']}}, upsert=True)
+        self.assertEqual((await open_editor(None))[2], 1)
+        self.signatures.find_one.assert_called_with({'_id': 'dm:7:user:42'})
+
+    async def test_firma_respeta_esquiva_dueno_y_dano(self):
+        self.signatures.find.return_value = [
+            {'_id': 'guild:99:user:42', 'moves': ['Uno', 'Rayo {a} ** @everyone']},
+            {'_id': 'guild:99:user:123', 'moves': ['Aurora']}]
+        turns = [Turn(0, (100, 100), 0, '{d} esquiva'),
+                 Turn(1, (80, 100), 20, '{a} golpea a {d}'),
+                 Turn(0, (80, 70), 30, '¡Contraataque! {a} golpea a {d}'),
+                 Turn(1, (0, 70), 80, '{a} remata a {d}')]
+        with patch('cogs.deathbattle.secrets.choice', side_effect=lambda moves: moves[-1]):
+            _, posters = await self.fight_with_posters(turns=turns)
+        descriptions = [c.kwargs['embed'].description for c in posters[0].edit.await_args_list]
+        self.assertNotIn('usa', descriptions[0])
+        self.assertIn('Martina usa **Aurora**', descriptions[1])
+        self.assertIn(r'Ernesto usa **Rayo {a} \*\*', descriptions[2])
+        self.assertNotIn('@everyone', descriptions[2])
+        self.assertIn('¡Contraataque!', descriptions[2])
+        self.assertIn('30 pv de daño', descriptions[2])
+        self.assertNotIn('Aurora', descriptions[-1])
+        self.signatures.find.assert_called_once_with({'_id': {'$in': ['guild:99:user:42', 'guild:99:user:123']}})
+
+    async def test_fallo_de_lectura_de_firmas_no_impide_la_pelea(self):
+        self.signatures.find.side_effect = PyMongoError('sin conexión')
+        with self.assertLogs('cogs.deathbattle', level='ERROR'):
+            result = await self.finish_duel(1)
+        self.assertIn('+100 XP', result)
+        self.assertIn(1, self.history.documents)
 
     async def test_limite_utc_cruza_canales_y_no_borra_victorias(self):
         async def finish_on(day, message_id, **kwargs):

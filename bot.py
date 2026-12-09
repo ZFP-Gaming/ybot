@@ -99,6 +99,7 @@ intents.members = True
 bot = commands.Bot(command_prefix=f'{BOT_PREFIX} ', intents=intents)
 bot.ficha_settings = settings
 bot.deathbattle_history = db.bot.deathbattle_history
+bot.deathbattle_signatures = db.bot.deathbattle_signatures
 bot.volume = 0.2
 bot.horiclicks = 0
 

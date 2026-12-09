@@ -18,6 +18,8 @@ Cada rival puede esquivar una vez por pelea. Cada esquiva tiene un 50 % de proba
 
 Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. Si tu rival se quita las pesas de los tobillos, no esperes a que toquen el suelo.
 
+**Signature moves:** escribe `y personalizar` y pulsa **Editar movimientos** para ponerle nombre a tu técnica en un formulario de Discord. Puedes volver a abrirlo para cambiarla. Tienes un movimiento desde el nivel 1; al llegar al nivel 50 en ese servidor o conversación privada puedes añadir un segundo. En cada pelea, tu primer golpe acertado lleva el nombre de uno de tus movimientos, elegido al azar si tienes dos. No cambia el daño ni la XP.
+
 Al terminar, el **cara a cara** muestra cuántas victorias lleva cada rival contra el otro, incluida la pelea que acaba de terminar. Por ejemplo: si Martina iba perdiendo 1–2 y gana, el marcador queda 2–2. Cuenta también las peleas anteriores que ya estén en el historial del mismo servidor (o de esa conversación privada).
 
 Si participó al menos una persona, cualquiera de los combatientes humanos puede pulsar **Revancha** para repetir el cruce. El botón queda disponible durante cinco minutos y se puede usar una sola vez por cartelera. La nueva pelea se narra en el canal y conserva las reglas de XP del duelo original: repetir una exhibición no la convierte en un duelo con premio.
