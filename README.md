@@ -22,7 +22,7 @@ Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. 
 
 Al terminar, el **cara a cara** muestra cuántas victorias lleva cada rival contra el otro, incluida la pelea que acaba de terminar. Por ejemplo: si Martina iba perdiendo 1–2 y gana, el marcador queda 2–2. Cuenta también las peleas anteriores que ya estén en el historial del mismo servidor (o de esa conversación privada).
 
-Si participó al menos una persona, cualquiera de los combatientes humanos puede pulsar **Revancha** para repetir el cruce. El botón queda disponible durante cinco minutos y se puede usar una sola vez por cartelera. La nueva pelea se narra en el canal y conserva las reglas de XP del duelo original: repetir una exhibición no la convierte en un duelo con premio.
+Si participó al menos una persona, cualquiera de los combatientes humanos puede pulsar **Revancha** durante cinco minutos para repetir el cruce una sola vez. La revancha no ofrece otro botón: para volver a enfrentarse hay que iniciar una pelea con el comando. Se mantienen las reglas de XP del duelo original: repetir una exhibición no la convierte en un duelo con premio.
 
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
 

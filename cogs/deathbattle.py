@@ -100,7 +100,7 @@ def is_bot(member):
 
 
 class RematchView(discord.ui.View):
-    """Botón de Revancha del cierre: una sola por cartelera y sólo para los
+    """Botón de Revancha del cierre: una sola por comando y sólo para los
     participantes humanos originales. Comparte el bloqueo por canal con el
     comando `pelea`, conserva rivales, orden y reglas de XP de la pelea
     original, y no menciona a nadie ni construye comandos como texto."""
@@ -159,14 +159,12 @@ class RematchView(discord.ui.View):
             # exhibición convocada por un tercero nunca se convierte en duelo
             # con XP. El registro usa el id de la nueva cartelera, único por
             # revancha.
-            await self.cog._fight(self.ctx, self.fighters, record_id=None,
-                                  names=self.names)
+            await self.cog._fight(self.ctx, self.fighters, names=self.names, is_rematch=True)
         except Exception:
-            self.used = False
             logger.exception('No pude iniciar la revancha de la pelea %s', self.ctx.message.id)
             try:
                 await interaction.followup.send(
-                    'No pude iniciar la revancha. Intenta de nuevo más tarde.', ephemeral=True)
+                    'No pude completar la revancha. Usa el comando para iniciar otra pelea.', ephemeral=True)
             except discord.HTTPException:
                 logger.warning('No pude avisar del fallo de la revancha de %s', self.ctx.message.id)
         finally:
@@ -266,21 +264,19 @@ class DeathBattle(commands.Cog):
                 return
             names = tuple(m.name for m in members)
 
-        await self._fight(ctx, fighters, record_id=ctx.message.id, names=names)
+        await self._fight(ctx, fighters, names=names)
 
-    async def _fight(self, ctx, fighters, *, record_id, names=None):
+    async def _fight(self, ctx, fighters, *, names, is_rematch=False):
         """Ejecuta una pelea completa por turnos y registra el resultado.
 
-        `record_id` identifica el documento del historial: el comando usa el
-        id del mensaje que lo invocó y una revancha el de su nueva cartelera.
+        Sólo el combate original ofrece revancha. El comando se registra con
+        el id del mensaje que lo invocó y la revancha con el de su cartelera.
         `names` son las etiquetas ya desambiguadas por el comando (cuentas con
         el mismo apodo se muestran por su usuario); las revanchas las heredan.
         La elegibilidad de XP se evalúa siempre con el autor del comando
         original, nunca con quien pulsa Revancha.
         """
         members = [member for _, member in fighters]
-        if names is None:
-            names = tuple(name for name, _ in fighters)
         avatars = await asyncio.gather(*(read_avatar(m) for m in members))
         card = await asyncio.to_thread(render_battle_card, names, avatars)
         labels = tuple(display_text(n) for n in names)
@@ -288,10 +284,7 @@ class DeathBattle(commands.Cog):
         with card:
             poster = discord.File(card, filename='deathbattle.png')
             message = await ctx.send(embed=embed, file=poster, allowed_mentions=discord.AllowedMentions.none())
-        if record_id is None:
-            record_id = message.id
-        rematch = RematchView(self, ctx, fighters, names)
-        rematch.message = message
+        record_id = message.id if is_rematch else ctx.message.id
 
         signatures = await self.fight_signatures(battle_scope(ctx), members)
         for number, turn in enumerate(simulate_battle(), 1):
@@ -305,11 +298,16 @@ class DeathBattle(commands.Cog):
                 title = f'🏆 ¡Victoria de {labels[turn.attacker]} por {ending}!'
                 embed = scoreboard(labels, turn.hp, title, f'Turno {number} · {text}')
                 final_card = await asyncio.to_thread(render_battle_card, names, avatars, loser=1 - turn.attacker)
+                view = None
+                if not is_rematch:
+                    rematch = RematchView(self, ctx, fighters, names)
+                    if rematch.has_rematch:
+                        rematch.message = message
+                        view = rematch
                 with final_card:
                     poster = discord.File(final_card, filename='deathbattle-final.png')
                     embed.set_image(url=f'attachment://{poster.filename}')
-                    await message.edit(embed=embed, attachments=[poster],
-                                       view=rematch if rematch.has_rematch else None)
+                    await message.edit(embed=embed, attachments=[poster], view=view)
                 await self.record_result(ctx, message, embed, fighters, turn.attacker,
                                          record_id=record_id, names=names,
                                          turns=number, fled=turn.defender_fled)

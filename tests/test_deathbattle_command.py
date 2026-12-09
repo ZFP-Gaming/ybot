@@ -870,6 +870,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         closing = self.closing_embed(posters[1])
         self.assertIn('+100 XP', closing.description)
         self.assertIn('Historial cara a cara: Ernesto 2 – 0 Martina', closing.description)
+        # El cierre de la revancha no ofrece otro botón: una por comando.
+        self.assertTrue(all(call.kwargs.get('view') is None
+                            for call in posters[1].edit.await_args_list))
 
         # Una sola revancha por cartelera: el segundo clic se rechaza.
         second = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock())
@@ -897,6 +900,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         closing = self.closing_embed(posters[1])
         self.assertNotIn('+100 XP', closing.description)
         self.assertIn('Historial cara a cara: Martina 2 – 0 Dragón', closing.description)
+        # El cierre de la revancha no ofrece otro botón: una por comando.
+        self.assertTrue(all(call.kwargs.get('view') is None
+                            for call in posters[1].edit.await_args_list))
 
     async def test_revancha_comparte_bloqueo_por_canal_con_el_comando(self):
         ctx, posters = await self.fight_with_posters()
@@ -944,6 +950,43 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             await rematch
         self.assertIn(posters[1].id, self.history.documents)
 
+    async def test_segundo_clic_con_la_revancha_en_curso_no_abre_otra_cartelera(self):
+        ctx, posters = await self.fight_with_posters()
+        view, button = self.rematch_button(posters[0])
+        martina = self.martina_of(ctx)
+
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def send(*sent, **kwargs):
+            poster = SimpleNamespace(id=1000 + len(posters), channel=ctx.channel,
+                                      edit=AsyncMock(), add_reaction=AsyncMock())
+            posters.append(poster)
+            if len(posters) == 2:
+                async def block(**kw):
+                    started.set()
+                    await resume.wait()
+                poster.edit = AsyncMock(side_effect=block)
+            return poster
+
+        ctx.send = AsyncMock(side_effect=send)
+        first = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock(),
+                                followup=SimpleNamespace(send=AsyncMock()))
+        # El autor del comando también es participante humano y puede pulsar.
+        second = SimpleNamespace(user=ctx.author, message=posters[0], response=AsyncMock())
+        with self.fight_patches():
+            rematch = asyncio.create_task(button.callback(first))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=3)
+                await button.callback(second)
+            finally:
+                resume.set()
+            await rematch
+        # El segundo clic se rechaza y no abre otra cartelera.
+        second.response.send_message.assert_awaited_once()
+        self.assertIn('revancha', second.response.send_message.await_args.args[0])
+        self.assertEqual(len(posters), 2)
+        self.assertIn(posters[1].id, self.history.documents)
+
     async def test_clic_tardio_retira_los_botones_al_expirar(self):
         ctx, posters = await self.fight_with_posters()
         view, button = self.rematch_button(posters[0])
@@ -971,14 +1014,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('xp_day', rematch_doc)
         self.assertNotIn('+100 XP', self.closing_embed(posters[1]).description)
 
-        # Revancha encadenada: sigue heredando el autor del comando original.
-        chained_view, chained_button = self.rematch_button(posters[1])
-        chained = SimpleNamespace(user=martina, message=posters[1], response=AsyncMock(),
-                                  followup=SimpleNamespace(send=AsyncMock()))
-        with self.fight_patches():
-            await chained_button.callback(chained)
-        self.assertNotIn('xp_day', self.history.documents[posters[2].id])
-        self.assertNotIn('+100 XP', self.closing_embed(posters[2]).description)
+        # El cierre de la revancha no ofrece otro botón: una por comando.
+        self.assertTrue(all(call.kwargs.get('view') is None
+                            for call in posters[1].edit.await_args_list))
 
     async def test_cuentas_con_mismo_apodo_quedan_distinguidas(self):
         sombra_a = SimpleNamespace(id=10, display_name='Sombra', name='sombra_a', bot=False)

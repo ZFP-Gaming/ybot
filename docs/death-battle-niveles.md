@@ -7,7 +7,8 @@ El nivel cuenta la trayectoria de una persona en la arena, no sus probabilidades
 - **100 XP al ganador** de un duelo terminado por KO o por huida. El perdedor no gana ni pierde XP. Un combate interrumpido no reparte nada.
 - Para repartir XP, ambos combatientes deben ser cuentas humanas distintas y quien inició el duelo debe ser uno de ellos. El ganador cobra tanto si lanzó el desafío como si lo recibió. Los duelos con bots, personajes escritos o dos terceros siguen siendo exhibiciones: cuentan para las estadísticas habituales, pero no para el nivel.
 - Las primeras **tres victorias contra la misma cuenta por día UTC** dan XP completa; desde la cuarta, el resultado sigue contando para el historial pero da 0 XP. El límite es por ganador, rival y ámbito: cambiar de canal dentro del servidor no lo reinicia. El mensaje de resultado explica cuándo se alcanzó el límite.
-- Una **revancha** cuenta como una pelea nueva entre los mismos rivales: actualiza el cara a cara, pero no reinicia el cupo de XP. Si la pelea original era una exhibición, la revancha también lo es.
+- Cada pelea iniciada con `y pelea` admite **como máximo una revancha**. Sólo los participantes humanos pueden pedirla. Al terminar la revancha ya no aparece el botón: para volver a pelear hay que usar el comando.
+- La revancha actualiza el cara a cara, pero no reinicia el cupo de XP. Si la pelea original era una exhibición, la revancha también lo es.
 - El progreso pertenece al ID de la cuenta en ese servidor, no al apodo ni al canal. En privado queda separado por conversación, igual que el historial. Cada combate registrado puede acreditar XP una sola vez, incluso si se reintenta el guardado.
 - Se empieza en nivel 1 con 0 XP al activar la función. No se recalculan duelos anteriores ni se modifican `y top`, `y winrate` o el karma.
 
