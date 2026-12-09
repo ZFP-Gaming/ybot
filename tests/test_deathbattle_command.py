@@ -63,17 +63,29 @@ class FakeHistoryCollection:
                    if all(_dig(document, key) == expected
                           for key, expected in filter.items()))
 
+    @staticmethod
+    def _matches(document, key, expected):
+        """Evalúa una condición de $match: igualdad, $exists o $ne."""
+        if isinstance(expected, dict):
+            if '$exists' in expected:
+                return (key in document) == expected['$exists']
+            if '$ne' in expected:
+                return _dig(document, key) != expected['$ne']
+            raise AssertionError(f'Operador de filtro no soportado: {expected}')
+        return _dig(document, key) == expected
+
     def aggregate(self, pipeline):
-        """Ejecuta el pipeline acotado usado por `toppeleas` sobre los documentos."""
+        """Ejecuta el pipeline acotado usado por `toppeleas` y por la
+        inicialización del campeonato sobre los documentos (con su `_id` real,
+        para que $ne pueda excluir la pelea recién insertada)."""
         self.aggregations.append([dict(stage) for stage in pipeline])
-        documents = [dict(document) for document in self.documents.values()]
+        documents = [dict(document, _id=doc_id)
+                     for doc_id, document in self.documents.items()]
         for stage in pipeline:
             operation, spec = next(iter(stage.items()))
             if operation == '$match':
                 documents = [document for document in documents if all(
-                    (key in document) == expected['$exists']
-                    if isinstance(expected, dict) and '$exists' in expected
-                    else _dig(document, key) == expected
+                    self._matches(document, key, expected)
                     for key, expected in spec.items())]
             elif operation == '$group':
                 documents = self._group(documents, spec)
@@ -109,6 +121,110 @@ class FakeHistoryCollection:
         return rows
 
 
+CHAMPION_ROLE_NAME = '🇨🇱 campeón chileno'
+
+
+class FakeChampionsCollection:
+    """Doble en memoria de la colección Mongo bot.deathbattle_champions.
+
+    Reproduce la forma de uso acordada (un documento por guild):
+    - find_one({'_id': guild.id})
+    - update_one({'_id': guild.id}, {'$set': {'user_id': ...}}, upsert=True)
+    """
+
+    def __init__(self):
+        self.documents = {}
+        self.updates = []
+        self.queries = []
+
+    def find_one(self, filter):
+        self.queries.append(dict(filter))
+        document = self.documents.get(filter['_id'])
+        return dict(document) if document is not None else None
+
+    def update_one(self, filter, update, upsert=False):
+        self.updates.append((dict(filter), dict(update), upsert))
+        doc_id = filter['_id']
+        if doc_id not in self.documents:
+            if not upsert:
+                return SimpleNamespace(matched_count=0, upserted_id=None)
+            self.documents[doc_id] = {}
+        self.documents[doc_id].update(update['$set'])
+        return SimpleNamespace(matched_count=1, upserted_id=doc_id)
+
+
+class FakeRole:
+    """Doble de rol de Discord con la lista de miembros que lo ostentan."""
+
+    def __init__(self, name):
+        self.name = name
+        self.members = []
+
+
+def fake_member(id, display_name, name=None, bot=False):
+    """Miembro (humano por defecto) con add_roles/remove_roles que
+    sincronizan role.members, como lo haría Discord."""
+    member = SimpleNamespace(id=id, display_name=display_name,
+                             name=name if name is not None else display_name,
+                             bot=bot)
+    member.add_roles = AsyncMock(side_effect=_grant(member))
+    member.remove_roles = AsyncMock(side_effect=_revoke(member))
+    return member
+
+
+def _grant(member):
+    async def add_roles(*roles, **kwargs):
+        for role in roles:
+            if member not in role.members:
+                role.members.append(member)
+    return add_roles
+
+
+def _revoke(member):
+    async def remove_roles(*roles, **kwargs):
+        for role in roles:
+            if member in role.members:
+                role.members.remove(member)
+    return remove_roles
+
+
+class FakeGuild:
+    """Doble de guild con create_role, fetch_roles, get_member, roles y
+    miembros reales registrados en el fixture."""
+
+    def __init__(self, id=99, members=()):
+        self.id = id
+        self._members = {}
+        for member in members:
+            self.add(member)
+        self.roles = []
+        self.created_roles = []
+        self.create_role = AsyncMock(side_effect=self._create_role)
+
+    def add(self, member):
+        self._members[member.id] = member
+        return member
+
+    def _create_role(self, *args, **kwargs):
+        name = kwargs.get('name', args[0] if args else None)
+        role = FakeRole(name)
+        self.roles.append(role)
+        self.created_roles.append((name, kwargs))
+        return role
+
+    async def fetch_roles(self):
+        """Consulta de roles: devuelve la lista actual del guild."""
+        return list(self.roles)
+
+    def get_member(self, user_id):
+        return self._members.get(user_id)
+
+    def champion_role(self):
+        """Rol del campeón presente en el guild (o None si no existe)."""
+        return next((role for role in self.roles
+                     if role.name == CHAMPION_ROLE_NAME), None)
+
+
 class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.bot = commands.Bot(command_prefix='y ', intents=discord.Intents.none())
@@ -116,6 +232,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.bot.close)
         self.history = FakeHistoryCollection()
         self.bot.deathbattle_history = self.history  # Se inyecta antes de cargar la extensión.
+        self.champions = FakeChampionsCollection()
+        self.bot.deathbattle_champions = self.champions
         self.signatures = self.bot.deathbattle_signatures = Mock()
         self.signatures.find.return_value = []
         self.signatures.find_one.return_value = None
@@ -125,10 +243,21 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch('cogs.deathbattle.simulate_battle',
                                 side_effect=lambda: simulate_battle(random.Random(0))))
 
-    async def context(self, text, mentions=(), guild=None):
+    def guild(self, id=99, members=()):
+        """Doble de guild con roles y miembros reales para el campeonato."""
+        return FakeGuild(id=id, members=members)
+
+    async def context(self, text, mentions=(), guild=None, author=None):
+        author = fake_member(42, 'Ernesto') if author is None else author
         message = SimpleNamespace(content=text, mentions=mentions, guild=guild, attachments=[],
-                                  id=500, author=SimpleNamespace(id=42, display_name='Ernesto'),
+                                  id=500, author=author,
                                   channel=SimpleNamespace(id=7), _state=self.bot._connection)
+        if isinstance(guild, FakeGuild):
+            # El autor y las menciones son miembros actuales del guild.
+            guild._members.setdefault(author.id, author)
+            for mention in mentions:
+                if getattr(mention, 'id', None) is not None:
+                    guild._members.setdefault(mention.id, mention)
         ctx = await self.bot.get_context(message)
         ctx.send = AsyncMock()
         return ctx
@@ -136,6 +265,18 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
     def sent_text(self, ctx):
         call = ctx.send.call_args
         return call.args[0] if call.args else call.kwargs.get('content', '')
+
+    def assert_given_role(self, member, role):
+        """El miembro recibió el rol (con cualquier razón) en alguna llamada."""
+        self.assertTrue(any(call.args == (role,)
+                            for call in member.add_roles.await_args_list),
+                        f'{member.display_name} no recibió el rol {role.name}')
+
+    def assert_revoked_role(self, member, role):
+        """El miembro perdió el rol (con cualquier razón) en alguna llamada."""
+        self.assertTrue(any(call.args == (role,)
+                            for call in member.remove_roles.await_args_list),
+                        f'{member.display_name} no perdió el rol {role.name}')
 
     def record_fight(self, doc_id, scope, winner_key, loser_key,
                      winner_name='Ganador', loser_name='Perdedor'):
@@ -341,7 +482,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         avatar = Mock()
         avatar.replace.return_value.read = AsyncMock(return_value=b'')
         member = SimpleNamespace(id=123, display_name='Friday', display_avatar=avatar)
-        guild = SimpleNamespace(id=99)
+        guild = self.guild()
         ctx = await self.context('y deathbattle "Mago Lunar" <@!123>', [member], guild=guild)
         ctx.send.return_value.edit = AsyncMock()
         with patch('cogs.deathbattle.simulate_battle', return_value=ko_turns()), \
@@ -405,7 +546,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             self.record_fight(f'g{number}', 'guild:99', 'user:42', 'user:123')
         self.record_fight('d0', 'dm:7', 'user:42', 'user:123')
 
-        guild_ctx = await self.context('y winrate', guild=SimpleNamespace(id=99))
+        guild_ctx = await self.context('y winrate', guild=self.guild())
         await self.bot.get_command('winrate').invoke(guild_ctx)
         self.assert_winrate(self.sent_text(guild_ctx), wins=5, losses=0)
 
@@ -448,9 +589,12 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Death Battle', embed.title)
         lines = embed.description.splitlines()
         self.assertEqual(len(lines), 10)
-        self.assertIn('🥇', lines[0])
+        self.assertIn('👑', lines[0])
         self.assertIn('Ernesto', lines[0])
         self.assertIn('3 victorias', lines[0])
+        self.assertNotIn('🥇', embed.description)
+        for line in lines[1:]:
+            self.assertIn('🔴', line)
         self.assertIn('Alquimista', lines[1])
         self.assertIn('Bruja', lines[2])
         self.assertIn('2 victorias', lines[1])
@@ -465,7 +609,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         interaction = SimpleNamespace(user=ctx.author, response=AsyncMock())
         await siguiente.callback(interaction)
         second = interaction.response.edit_message.await_args.kwargs['embed']
-        self.assertEqual(second.description.splitlines(), ['🏅 R207: 1 victoria', '🏅 R208: 1 victoria'])
+        self.assertEqual(second.description.splitlines(),
+                         ['🔴 R207: 1 victoria', '🔴 R208: 1 victoria'])
         self.assertEqual(second.footer.text, 'Página 2 de 2')
         match, group, sort = self.history.aggregations[0]
         self.assertEqual(match, {'$match': {'scope': 'dm:7'}})
@@ -493,7 +638,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.record_fight('g0', 'guild:99', 'user:42', 'user:123', winner_name='Ernesto')
         self.record_fight('d0', 'dm:7', 'user:123', 'user:42', winner_name='Friday')
 
-        guild_ctx = await self.context('y toppeleas', guild=SimpleNamespace(id=99))
+        guild_ctx = await self.context('y toppeleas', guild=self.guild())
         await self.bot.get_command('toppeleas').invoke(guild_ctx)
         guild_text = guild_ctx.send.call_args.kwargs['embed'].description
         self.assertIn('Ernesto', guild_text)
@@ -514,6 +659,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         text = self.sent_text(ctx)
         self.assertTrue(text)
         self.assertNotIn('🥇', text)
+        self.assertNotIn('👑', text)
         self.assertNotRegex(text, r'\d+\s+victoria')
 
     async def test_toppeleas_escapa_nombres(self):
@@ -540,11 +686,278 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.send.assert_awaited_once()
         self.assertIn('No pude consultar el historial', self.sent_text(ctx))
 
+    async def run_top(self, guild, author):
+        ctx = await self.context('y top', guild=guild, author=author)
+        await self.bot.get_command('top').invoke(ctx)
+        return ctx
+
+    async def test_top_en_guild_corona_al_campeon_fijado_por_encima_de_las_victorias(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        self.champions.documents[99] = {'user_id': 123}
+        for i in range(5):
+            self.record_fight(f'e{i}', 'guild:99', 'user:42', f'user:{900 + i}',
+                              winner_name='Ernesto')
+        for i in range(2):
+            self.record_fight(f'm{i}', 'guild:99', 'user:123', f'user:{910 + i}',
+                              winner_name='Martina')
+        for i in range(7):
+            self.record_fight(f'b{i}', 'guild:99', 'name:bruja', 'user:42',
+                              winner_name='Bruja')
+
+        ctx = await self.run_top(guild, ernesto)
+        lines = ctx.send.call_args.kwargs['embed'].description.splitlines()
+        # Campeona fijada primero aunque others tengan más victorias.
+        self.assertIn('👑', lines[0])
+        self.assertIn('Martina', lines[0])
+        self.assertEqual([line for line in lines if 'Bruja' in line], [lines[1]])
+        self.assertEqual([line for line in lines if 'Ernesto' in line], [lines[2]])
+        # Comportamiento no duplicado: una sola corona y una sola fila por campeona.
+        self.assertEqual(sum('👑' in line for line in lines), 1)
+        self.assertEqual(sum('Martina' in line for line in lines), 1)
+        for line in lines[1:]:
+            self.assertIn('🔴', line)
+        # Rol exacto creado una sola vez y asignado a la campeona.
+        role = guild.champion_role()
+        self.assertIsNotNone(role)
+        self.assertEqual(role.name, CHAMPION_ROLE_NAME)
+        self.assertEqual([name for name, _ in guild.created_roles], [CHAMPION_ROLE_NAME])
+        self.assert_given_role(martina, role)
+        self.assertEqual(role.members, [martina])
+
+        # Una segunda consulta reutiliza el rol en caché sin duplicarlo.
+        await self.run_top(guild, ernesto)
+        self.assertEqual(guild.create_role.await_count, 1)
+        self.assertEqual([r for r in guild.roles if r.name == CHAMPION_ROLE_NAME], [role])
+
+    async def test_top_en_guild_deriva_al_primer_campeon_del_historial(self):
+        ernesto = fake_member(42, 'Ernesto')
+        botardo = fake_member(777, 'Botardo', bot=True)
+        guild = self.guild(members=[ernesto, botardo])
+        # Sin documento de campeón: lideran un personaje, un bot y una cuenta
+        # que ya no es miembro; el título va al humano actual mejor clasificado.
+        for i in range(7):
+            self.record_fight(f'b{i}', 'guild:99', 'name:bruja', 'user:42',
+                              winner_name='Bruja')
+        for i in range(5):
+            self.record_fight(f'z{i}', 'guild:99', 'user:777', 'user:42',
+                              winner_name='Botardo')
+        for i in range(4):
+            self.record_fight(f'p{i}', 'guild:99', 'user:999', 'user:42',
+                              winner_name='Partido')
+        for i in range(3):
+            self.record_fight(f'e{i}', 'guild:99', 'user:42', f'user:{900 + i}',
+                              winner_name='Ernesto')
+
+        ctx = await self.run_top(guild, ernesto)
+        lines = ctx.send.call_args.kwargs['embed'].description.splitlines()
+        self.assertIn('👑', lines[0])
+        self.assertIn('Ernesto', lines[0])
+        self.assertEqual(sum('👑' in line for line in lines), 1)
+        # Los demás quedan ordenados por victorias, sin repetir al campeón.
+        self.assertIn('Bruja', lines[1])
+        self.assertIn('Botardo', lines[2])
+        self.assertIn('Partido', lines[3])
+        self.assertEqual(sum('Ernesto' in line for line in lines), 1)
+        # El título derivado también recibe el rol exacto.
+        role = guild.champion_role()
+        self.assertEqual(role.name, CHAMPION_ROLE_NAME)
+        self.assert_given_role(ernesto, role)
+        botardo.add_roles.assert_not_awaited()
+
+    async def test_primer_ganador_humano_sin_historial_se_corona(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+
+        ctx, posters = await self.fight_with_posters(mentions=[martina],
+                                                     guild=guild, author=ernesto)
+
+        self.assertEqual(self.champions.documents[99], {'user_id': 42})
+        self.assertIn(({'_id': 99}, {'$set': {'user_id': 42}}, True),
+                      self.champions.updates)
+        role = guild.champion_role()
+        self.assertEqual(role.name, CHAMPION_ROLE_NAME)
+        self.assertEqual([name for name, _ in guild.created_roles], [CHAMPION_ROLE_NAME])
+        self.assert_given_role(ernesto, role)
+        martina.remove_roles.assert_not_awaited()
+
+    async def test_inicializa_el_titulo_al_cerrar_excluyendo_la_pelea_recien_insertada(self):
+        # Historial previo: Ernesto 2 victorias, Martina 1.
+        for i in range(2):
+            self.record_fight(f'e{i}', 'guild:99', 'user:42', f'user:{700 + i}',
+                              winner_name='Ernesto')
+        self.record_fight('m0', 'guild:99', 'user:123', 'user:702',
+                          winner_name='Martina')
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        # Ernesto desafía y pierde: sin la pelea nueva, él lidera 2–1 y queda
+        # de campeón; Martina no destrona porque no fue quien desafió.
+        martina_wins = [Turn(1, (0, 40), 40, '{a} golpea a {d}')]
+        ctx, posters = await self.fight_with_posters(mentions=[martina],
+                                                     turns=martina_wins, guild=guild,
+                                                     author=ernesto, message_id=505)
+        self.assertEqual(self.champions.documents[99], {'user_id': 42})
+        self.assert_given_role(ernesto, guild.champion_role())
+        # La consulta del campeonato excluye por _id la pelea recién insertada.
+        matches = [stage['$match'] for pipeline in self.history.aggregations
+                   for stage in pipeline if '$match' in stage]
+        self.assertIn({'scope': 'guild:99', '_id': {'$ne': 505}}, matches)
+
+    async def test_retador_que_inicia_y_vence_al_campeon_lo_destrona(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        self.champions.documents[99] = {'user_id': 123}
+        role = FakeRole(CHAMPION_ROLE_NAME)
+        guild.roles.append(role)
+        role.members.append(martina)
+        # La campeona tiene más victorias históricas: aun así, el retador destrona.
+        for i in range(3):
+            self.record_fight(f'm{i}', 'guild:99', 'user:123', f'user:{900 + i}',
+                              winner_name='Martina')
+
+        ctx, posters = await self.fight_with_posters(mentions=[martina],
+                                                     guild=guild, author=ernesto)
+
+        self.assertEqual(self.champions.documents[99], {'user_id': 42})
+        self.assertEqual(self.champions.updates,
+                         [({'_id': 99}, {'$set': {'user_id': 42}}, True)])
+        self.assert_revoked_role(martina, role)
+        self.assert_given_role(ernesto, role)
+        # El rol queda en manos de un solo miembro: el nuevo campeón.
+        self.assertEqual(role.members, [ernesto])
+
+    async def test_el_campeon_que_desafia_y_pierde_no_transfiere(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        self.champions.documents[99] = {'user_id': 123}
+
+        ernesto_wins = [Turn(1, (0, 40), 40, '{a} golpea a {d}')]
+        ctx, posters = await self.fight_with_posters(args='<@42>', mentions=[ernesto],
+                                                     turns=ernesto_wins, guild=guild,
+                                                     author=martina, message_id=502)
+
+        self.assertEqual(self.champions.documents[99], {'user_id': 123})
+        self.assertEqual(self.champions.updates, [])
+        ernesto.add_roles.assert_not_awaited()
+
+    async def test_duelo_organizado_por_un_tercero_no_transfiere(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        leo = fake_member(456, 'Leo')
+        guild = self.guild(members=[ernesto, martina, leo])
+        self.champions.documents[99] = {'user_id': 123}
+
+        leo_wins = [Turn(1, (0, 40), 40, '{a} golpea a {d}')]
+        ctx, posters = await self.fight_with_posters(args='<@123> <@456>',
+                                                     mentions=[martina, leo],
+                                                     turns=leo_wins, guild=guild,
+                                                     author=ernesto, message_id=503)
+
+        self.assertEqual(self.champions.documents[99], {'user_id': 123})
+        self.assertEqual(self.champions.updates, [])
+        leo.add_roles.assert_not_awaited()
+
+    async def test_duelo_en_privado_no_toca_el_campeonato(self):
+        ctx, posters = await self.fight_with_posters(guild_id=None)
+
+        self.assertEqual(self.champions.documents, {})
+        self.assertEqual(self.champions.updates, [])
+
+    async def test_revancha_destrona_a_quien_pulsa_si_vence_al_campeon(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        self.champions.documents[99] = {'user_id': 123}
+        role = FakeRole(CHAMPION_ROLE_NAME)
+        guild.roles.append(role)
+        role.members.append(martina)
+
+        # Primer duelo: Ernesto desafía a la campeona y pierde; no hay cambio.
+        martina_wins = [Turn(1, (0, 40), 40, '{a} golpea a {d}')]
+        ctx, posters = await self.fight_with_posters(mentions=[martina],
+                                                     turns=martina_wins, guild=guild,
+                                                     author=ernesto)
+        self.assertEqual(self.champions.documents[99], {'user_id': 123})
+
+        # Revancha: quien pulsa (Ernesto) es el retador; ahora gana y destrona.
+        view, button = self.rematch_button(posters[0])
+        interaction = SimpleNamespace(user=ernesto, message=posters[0], response=AsyncMock(),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches():
+            await button.callback(interaction)
+
+        self.assertEqual(self.champions.documents[99], {'user_id': 42})
+        self.assertIn(({'_id': 99}, {'$set': {'user_id': 42}}, True),
+                      self.champions.updates)
+        self.assert_revoked_role(martina, role)
+        self.assert_given_role(ernesto, role)
+        self.assertEqual(role.members, [ernesto])
+
+    async def test_revancha_de_exhibicion_no_valida_el_titulo(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        leo = fake_member(456, 'Leo')
+        guild = self.guild(members=[ernesto, martina, leo])
+        self.champions.documents[99] = {'user_id': 123}
+
+        # Exhibición convocada por un tercero: Leo vence a la campeona, sin corona.
+        leo_wins = [Turn(1, (0, 40), 40, '{a} golpea a {d}')]
+        ctx, posters = await self.fight_with_posters(args='<@123> <@456>',
+                                                     mentions=[martina, leo],
+                                                     turns=leo_wins, guild=guild,
+                                                     author=ernesto, message_id=503)
+        self.assertEqual(self.champions.documents[99], {'user_id': 123})
+
+        # La revancha pulsada por el propio Leo tampoco convierte la exhibición
+        # en duelo válido para el título.
+        view, button = self.rematch_button(posters[0])
+        interaction = SimpleNamespace(user=leo, message=posters[0], response=AsyncMock(),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches(turns=leo_wins):
+            await button.callback(interaction)
+
+        self.assertEqual(self.champions.documents[99], {'user_id': 123})
+        self.assertEqual(self.champions.updates, [])
+        leo.add_roles.assert_not_awaited()
+
+    async def test_error_de_discord_conserva_historial_y_top_recupera_el_rol(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        self.champions.documents[99] = {'user_id': 42}
+        role = FakeRole(CHAMPION_ROLE_NAME)
+        guild.roles.append(role)
+        role.members.append(ernesto)
+        # Discord rechaza asignar el rol a la nueva campeona.
+        martina.add_roles.side_effect = discord.HTTPException(Mock(status=403), 'sin permisos')
+
+        # Martina destrona a Ernesto: el título queda registrado y el
+        # historial se conserva aunque el rol no se pueda asignar.
+        ctx, posters = await self.fight_with_posters(args='<@42>', mentions=[ernesto],
+                                                     guild=guild, author=martina,
+                                                     message_id=506)
+        self.assertEqual(self.champions.documents[99], {'user_id': 123})
+        self.assertIn(506, self.history.documents)
+
+        # `y top` recupera el rol para la campeona registrada.
+        martina.add_roles.side_effect = _grant(martina)
+        top_ctx = await self.run_top(guild, ernesto)
+        self.assert_given_role(martina, role)
+        self.assertEqual(role.members, [martina])
+        lines = top_ctx.send.call_args.kwargs['embed'].description.splitlines()
+        self.assertIn('👑', lines[0])
+        self.assertIn('Martina', lines[0])
+
     async def finish_duel(self, message_id, *, winner=0, fled=False, channel=7,
                           args='<@123>', bot_rival=False):
-        rival = SimpleNamespace(id=123, display_name='Martina', bot=bot_rival)
-        other = SimpleNamespace(id=456, display_name='Leo', bot=False)
-        ctx = await self.context('y pelea ' + args, [rival, other], guild=SimpleNamespace(id=99))
+        rival = fake_member(123, 'Martina', bot=bot_rival)
+        other = fake_member(456, 'Leo')
+        ctx = await self.context('y pelea ' + args, [rival, other], guild=self.guild())
         ctx.message.id = message_id
         ctx.channel.id = channel
         ctx.author.bot = False
@@ -561,7 +974,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         return str(ctx.send.return_value.edit.await_args.kwargs['embed'].to_dict())
 
     async def level_text(self, args='', guild_id=99, mentions=()):
-        guild = SimpleNamespace(id=guild_id) if guild_id is not None else None
+        guild = self.guild(guild_id) if guild_id is not None else None
         ctx = await self.context(('y nivel ' + args).strip(), mentions, guild=guild)
         await ctx.command.invoke(ctx)
         ctx.send.assert_awaited_once()
@@ -580,7 +993,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertRegex((await self.level_text('<@123>', scope, [renamed])).lower(), r'nivel 1\b')
 
     async def test_firma_desbloquea_el_segundo_nombre_al_llegar_a_50_en_ese_scope(self):
-        guild = SimpleNamespace(id=99)
+        guild = self.guild()
 
         async def open_editor(scope):
             ctx = await self.context('y personalizar', guild=scope)
@@ -706,8 +1119,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('xp_day', self.history.documents[1])
 
     async def test_victorias_simultaneas_en_canales_distintos_comparten_cupo(self):
-        rival = SimpleNamespace(id=123, display_name='Martina', bot=False)
-        contexts = [await self.context('y pelea <@123>', [rival], guild=SimpleNamespace(id=99))
+        rival = fake_member(123, 'Martina')
+        contexts = [await self.context('y pelea <@123>', [rival], guild=self.guild())
                     for _ in range(4)]
         for i, ctx in enumerate(contexts):
             ctx.message.id = 200 + i
@@ -726,12 +1139,13 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.history.documents), 4)
 
     async def fight_with_posters(self, *, args='<@123>', mentions=None, turns=None,
-                                 message_id=500, guild_id=99):
+                                 message_id=500, guild_id=99, guild=None, author=None):
         """Corre una pelea capturando las carteleras que se envían al canal."""
-        rival = SimpleNamespace(id=123, display_name='Martina', bot=False)
+        rival = fake_member(123, 'Martina')
         mentions = [rival] if mentions is None else mentions
-        guild = SimpleNamespace(id=guild_id) if guild_id is not None else None
-        ctx = await self.context('y pelea ' + args, mentions, guild=guild)
+        if guild is None:
+            guild = self.guild(guild_id) if guild_id is not None else None
+        ctx = await self.context('y pelea ' + args, mentions, guild=guild, author=author)
         ctx.message.id = message_id
         ctx.author.bot = False
         posters = []
@@ -941,7 +1355,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             rematch = asyncio.create_task(button.callback(interaction))
             try:
                 await asyncio.wait_for(started.wait(), timeout=3)
-                other = await self.context('y pelea C D', guild=SimpleNamespace(id=99))
+                other = await self.context('y pelea C D', guild=self.guild())
                 other.channel.id = ctx.channel.id
                 with self.assertRaises(commands.MaxConcurrencyReached):
                     await other.command.invoke(other)
@@ -997,8 +1411,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_revancha_de_exhibicion_entre_humanos_convocada_por_tercero_no_da_xp(self):
         # El tercero (autor 42) convoca a dos humanos: sin XP ni en la pelea
         # ni en sus revanchas, aunque el clic lo haga un participante.
-        leo = SimpleNamespace(id=456, display_name='Leo', bot=False)
-        martina_member = SimpleNamespace(id=123, display_name='Martina', bot=False)
+        leo = fake_member(456, 'Leo')
+        martina_member = fake_member(123, 'Martina')
         ctx, posters = await self.fight_with_posters(args='<@123> <@456>',
                                                      mentions=[martina_member, leo])
         self.assertNotIn('xp_day', self.history.documents[500])
@@ -1019,8 +1433,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
                             for call in posters[1].edit.await_args_list))
 
     async def test_cuentas_con_mismo_apodo_quedan_distinguidas(self):
-        sombra_a = SimpleNamespace(id=10, display_name='Sombra', name='sombra_a', bot=False)
-        sombra_b = SimpleNamespace(id=11, display_name='Sombra', name='sombra_b', bot=False)
+        sombra_a = fake_member(10, 'Sombra', name='sombra_a')
+        sombra_b = fake_member(11, 'Sombra', name='sombra_b')
         ctx, posters = await self.fight_with_posters(args='<@10> <@11>',
                                                     mentions=[sombra_a, sombra_b])
 

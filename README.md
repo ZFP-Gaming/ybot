@@ -26,7 +26,9 @@ Si participó al menos una persona, cualquiera de los combatientes humanos puede
 
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
 
-`y top` muestra los combatientes (cuentas y personajes) que han ganado al menos una pelea en el servidor o en la conversación privada actual. Se ordenan por número de victorias, no por porcentaje.
+`y top` (o `y toppeleas`) muestra al campeón del servidor primero con 👑. Si aún no hay campeón, el bot corona a la cuenta humana del servidor con más victorias al consultar el ranking o al terminar la próxima pelea. Para quitarle el título, desafíalo tú y gánale por KO o por huida: recibes el rol `🇨🇱 campeón chileno` y el anterior campeón lo pierde, aunque tenga más victorias. Si pides **Revancha** en un duelo entre jugadores, tú eres el retador. Las exhibiciones y las victorias contra otros rivales no destronan al campeón.
+
+El resto aparece con 🔴, ordenado por victorias. Los bots y personajes escritos conservan sus estadísticas, pero no reciben el rol. En privado, 👑 solo marca a quien tenga más victorias. Para entregar el rol en un servidor, el bot necesita **Gestionar roles** y su rol más alto debe estar por encima del de campeón. Si el rol no existe, el bot lo crea.
 
 `y ranking` muestra el karma. Usa `y ranking 2` o `y karma 2` para abrir directamente la segunda página.
 

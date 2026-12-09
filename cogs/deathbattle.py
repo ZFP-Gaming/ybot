@@ -3,6 +3,7 @@ import logging
 import random
 import re
 import secrets
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import discord
@@ -12,13 +13,14 @@ from pymongo.errors import PyMongoError
 from battle_card import render_battle_card
 from deathbattle import MAX_HP, simulate_battle
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
-from leaderboard import ranking_badge, send_ranking
+from leaderboard import send_ranking
 from signature_editor import SignatureEditor
 
 logger = logging.getLogger(__name__)
 
 REMATCH_TIMEOUT = 300
 SECOND_SIGNATURE_LEVEL = 50
+CHAMPION_ROLE = '🇨🇱 campeón chileno'
 
 
 def battle_scope(ctx):
@@ -159,7 +161,8 @@ class RematchView(discord.ui.View):
             # exhibición convocada por un tercero nunca se convierte en duelo
             # con XP. El registro usa el id de la nueva cartelera, único por
             # revancha.
-            await self.cog._fight(self.ctx, self.fighters, names=self.names, is_rematch=True)
+            await self.cog._fight(self.ctx, self.fighters, names=self.names, challenger_id=interaction.user.id,
+                                  is_rematch=True)
         except Exception:
             logger.exception('No pude iniciar la revancha de la pelea %s', self.ctx.message.id)
             try:
@@ -185,10 +188,11 @@ class RematchView(discord.ui.View):
 
 
 class DeathBattle(commands.Cog):
-    def __init__(self, history, signatures):
+    def __init__(self, history, signatures, champions):
         self.history = history
         self.signatures = signatures
-        self._xp_lock = asyncio.Lock()
+        self.champions = champions
+        self._result_locks = defaultdict(asyncio.Lock)
 
     async def player_progress(self, scope, user_id):
         pipeline = xp_projection(scope, f'user:{user_id}')
@@ -264,9 +268,9 @@ class DeathBattle(commands.Cog):
                 return
             names = tuple(m.name for m in members)
 
-        await self._fight(ctx, fighters, names=names)
+        await self._fight(ctx, fighters, names=names, challenger_id=ctx.author.id)
 
-    async def _fight(self, ctx, fighters, *, names, is_rematch=False):
+    async def _fight(self, ctx, fighters, *, names, challenger_id, is_rematch=False):
         """Ejecuta una pelea completa por turnos y registra el resultado.
 
         Sólo el combate original ofrece revancha. El comando se registra con
@@ -309,7 +313,7 @@ class DeathBattle(commands.Cog):
                     embed.set_image(url=f'attachment://{poster.filename}')
                     await message.edit(embed=embed, attachments=[poster], view=view)
                 await self.record_result(ctx, message, embed, fighters, turn.attacker,
-                                         record_id=record_id, names=names,
+                                         record_id=record_id, names=names, challenger_id=challenger_id,
                                          turns=number, fled=turn.defender_fled)
                 if turn.defender_fled:
                     try:
@@ -320,7 +324,7 @@ class DeathBattle(commands.Cog):
             await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
 
     async def record_result(self, ctx, message, embed, fighters, winner, *,
-                            record_id, names, turns, fled):
+                            record_id, names, turns, fled, challenger_id):
         members = [member for _, member in fighters]
         eligible = (all(members) and not any(is_bot(m) for m in members)
                     and members[0].id != members[1].id
@@ -337,14 +341,23 @@ class DeathBattle(commands.Cog):
         }
         if eligible:
             result['xp_day'] = result['finished_at'].strftime('%Y-%m-%d')
-        reward = None
+        reward = title_news = None
         try:
-            async with self._xp_lock:
+            async with self._result_locks[result['scope']]:
                 outcome = await asyncio.to_thread(
                     self.history.update_one, {'_id': record_id},
                     {'$setOnInsert': result}, upsert=True)
-                if outcome.upserted_id is not None and eligible:
-                    reward = await self.reward_text(ctx, result)
+                if outcome.upserted_id is not None:
+                    if eligible:
+                        reward = await self.reward_text(ctx, result)
+                    if ctx.guild is not None:
+                        try:
+                            title_news = await self.resolve_title(
+                                ctx.guild, members[winner], members[1 - winner],
+                                challenger_id if eligible else None, record_id)
+                        except PyMongoError:
+                            logger.exception('No pude resolver el título de la pelea %s', record_id)
+                            title_news = 'El combate quedó registrado, pero no pude confirmar el título.'
         except PyMongoError:
             logger.exception('Error al guardar la pelea %s', record_id)
             await ctx.send('Terminó la pelea, pero no pude confirmar que se guardara el resultado.')
@@ -357,6 +370,8 @@ class DeathBattle(commands.Cog):
             lines.append(head_to_head)
         if reward is not None:
             lines.append(reward)
+        if title_news:
+            lines.append(title_news)
         if len(lines) == 1:
             return
         embed.description = '\n'.join(lines)
@@ -494,22 +509,93 @@ class DeathBattle(commands.Cog):
             text = f'{display_text(name)} no tiene peleas registradas aquí.'
         await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
 
-    @commands.command(aliases=['toppeleas'])
-    async def top(self, ctx):
-        """Muestra el ranking de victorias de esta conversación o servidor, con botones de página."""
+    async def ranking_rows(self, scope, *, exclude=None):
+        match = {'scope': scope}
+        if exclude is not None:
+            match['_id'] = {'$ne': exclude}
         pipeline = [
-            {'$match': {'scope': battle_scope(ctx)}},
+            {'$match': match},
             {'$group': {'_id': '$winner.key',
                         'wins': {'$sum': 1},
                         'name': {'$first': '$winner.name'}}},
             {'$sort': {'wins': -1, '_id': 1}},
         ]
 
-        def run_aggregation():
-            return list(self.history.aggregate(pipeline))
+        return await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
 
+    async def set_champion(self, guild, member):
+        await asyncio.to_thread(self.champions.update_one, {'_id': guild.id},
+                                {'$set': {'user_id': member.id}}, upsert=True)
+
+    async def current_champion(self, guild, rows=None, *, exclude=None):
+        """Con el lock del servidor: conserva al titular o cubre un título vacante."""
+        state = await asyncio.to_thread(self.champions.find_one, {'_id': guild.id})
+        if state:
+            member = guild.get_member(state['user_id'])
+            if member is not None and not is_bot(member):
+                return member
+        if rows is None:
+            rows = await self.ranking_rows(f'guild:{guild.id}', exclude=exclude)
+        for row in rows:
+            if row['_id'].startswith('user:'):
+                member = guild.get_member(int(row['_id'][5:]))
+                if member is not None and not is_bot(member):
+                    await self.set_champion(guild, member)
+                    return member
+        return None
+
+    async def resolve_title(self, guild, victor, rival, challenger_id, record_id):
+        # Si hay que inaugurar el campeonato, primero cuenta el ranking anterior al duelo.
+        previous = await self.current_champion(guild, exclude=record_id)
+        champion = previous
+        news = None
+        if victor is not None:
+            victor = guild.get_member(victor.id)
+        if victor is not None and not is_bot(victor):
+            if champion is None or (victor.id == challenger_id and rival.id == champion.id):
+                champion = victor
+                await self.set_champion(guild, champion)
+                news = f'👑 ¡{display_text(champion.display_name)} es el nuevo campeón chileno!'
+        if champion is None:
+            return None
+        warning = await self.sync_champion_role(guild, champion, previous)
+        return '\n'.join(filter(None, (news, warning)))
+
+    async def sync_champion_role(self, guild, champion, previous=None):
         try:
-            rows = await asyncio.to_thread(run_aggregation)
+            role = discord.utils.get(guild.roles, name=CHAMPION_ROLE)
+            if role is None:  # Puede existir antes de que llegue el evento de creación a la caché.
+                role = discord.utils.get(await guild.fetch_roles(), name=CHAMPION_ROLE)
+            if role is None:
+                role = await guild.create_role(name=CHAMPION_ROLE, reason='Campeonato de Death Battle')
+            holders = {member.id: member for member in role.members}
+            transfer = previous is not None and previous.id != champion.id
+            if transfer or champion.id not in holders:
+                await champion.add_roles(role, reason='Campeón vigente de Death Battle')
+            # El evento de Discord que actualiza la caché puede llegar después del duelo.
+            if transfer:
+                holders[previous.id] = previous
+            for member in holders.values():
+                if member.id != champion.id:
+                    await member.remove_roles(role, reason='Cambio de campeón de Death Battle')
+        except discord.HTTPException:
+            logger.exception('No pude sincronizar el rol de campeón en %s', guild.id)
+            return ('No pude actualizar el rol de campeón. Revisa el permiso «Gestionar roles» '
+                    'y la posición del rol del bot; vuelve a consultar el ranking para reintentar.')
+
+    @commands.command(aliases=['toppeleas'])
+    async def top(self, ctx):
+        """Muestra al campeón de Death Battle y el resto del ranking por victorias."""
+        scope = battle_scope(ctx)
+        warning = None
+        try:
+            async with self._result_locks[scope]:
+                rows = await self.ranking_rows(scope)
+                if rows and ctx.guild is not None:
+                    champion = await self.current_champion(ctx.guild, rows)
+                    if champion is not None:
+                        rows.sort(key=lambda row: row['_id'] != f'user:{champion.id}')
+                        warning = await self.sync_champion_role(ctx.guild, champion)
         except PyMongoError:
             logger.exception('Error al consultar el ranking de Death Battle')
             await ctx.send('No pude consultar el historial. Intenta de nuevo más tarde.')
@@ -522,8 +608,12 @@ class DeathBattle(commands.Cog):
         lines = []
         for position, row in enumerate(rows, 1):
             noun = 'victoria' if row['wins'] == 1 else 'victorias'
-            lines.append(f'{ranking_badge(position)} {display_text(row["name"])}: {row["wins"]} {noun}')
-        await send_ranking(ctx, 'Ranking de victorias · Death Battle', lines)
+            badge = '👑' if position == 1 else '🔴'
+            lines.append(f'{badge} {display_text(row["name"])}: {row["wins"]} {noun}')
+        title = 'Campeonato · Death Battle' if ctx.guild is not None else 'Ranking de victorias · Death Battle'
+        await send_ranking(ctx, title, lines)
+        if warning:
+            await ctx.send(warning)
 
     @winrate.error
     async def winrate_error(self, ctx, error):
@@ -550,4 +640,4 @@ class DeathBattle(commands.Cog):
 
 
 async def setup(bot):
-    await bot.add_cog(DeathBattle(bot.deathbattle_history, bot.deathbattle_signatures))
+    await bot.add_cog(DeathBattle(bot.deathbattle_history, bot.deathbattle_signatures, bot.deathbattle_champions))
