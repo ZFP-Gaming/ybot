@@ -2,6 +2,7 @@ import asyncio
 import random
 import re
 import unittest
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from io import BytesIO
 from types import SimpleNamespace
@@ -12,6 +13,13 @@ from discord.ext import commands
 from PIL import Image
 from deathbattle import Turn, simulate_battle
 from pymongo.errors import PyMongoError
+
+
+def ko_turns():
+    """Combate determinista de tres turnos que termina en KO (gana el rival 0)."""
+    return [Turn(0, (100, 90), 10, '{a} golpea a {d}'),
+            Turn(1, (90, 90), 10, '{d} responde a {a}'),
+            Turn(0, (90, 0), 90, '{a} remata a {d}')]
 
 
 def _dig(document, path):
@@ -149,7 +157,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.bot.get_command('pelea'), ctx.command)
         edits = AsyncMock()
         ctx.send.return_value.edit = edits
-        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+        with patch('cogs.deathbattle.simulate_battle', return_value=ko_turns()), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
             await ctx.command.invoke(ctx)
 
         start = ctx.send.call_args.kwargs
@@ -158,14 +167,18 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([f.value for f in start['embed'].fields], ['100/100 PV'] * 2)
         avatar.replace.return_value.read.assert_awaited_once()
         ctx.send.assert_awaited_once()
-        turns = [call.kwargs['embed'] for call in edits.await_args_list]
-        for number, embed in enumerate(turns[:-1], 1):
+        all_edits = [call.kwargs['embed'] for call in edits.await_args_list]
+        turn_edits = [embed for embed in all_edits if embed.title.startswith('⚔️ Turno')]
+        self.assertEqual(len(turn_edits), 2)
+        for number, embed in enumerate(turn_edits, 1):
             self.assertIn(f'Turno {number}', embed.title)
             self.assertTrue(embed.description)
             self.assertNotIn('0/100 PV', [f.value for f in embed.fields])
-        winner, = [f.name for f in turns[-1].fields if f.value != '0/100 PV']
-        self.assertIn(winner, turns[-1].title)
-        self.assertIn(f'Turno {len(turns)}', turns[-1].description)
+        closing = all_edits[-1]
+        winner, = [f.name for f in closing.fields if f.value != '0/100 PV']
+        self.assertIn(winner, closing.title)
+        self.assertIn(f'Turno {len(ko_turns())}', closing.description)
+        self.assertIn('Historial cara a cara: Mago Lunar 1 – 0 Friday', closing.description)
 
     async def test_reemplaza_la_card_de_las_dos_menciones_al_ko(self):
         members = []
@@ -184,9 +197,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             with Image.open(poster.fp) as image:
                 uploads.append([image.getpixel((250, 300)), image.getpixel((900, 300))])
 
-        async def edit(*, embed, attachments=None):
-            if '0/100 PV' in [field.value for field in embed.fields]:
-                self.assertEqual(len(attachments or []), 1)
+        async def edit(*, embed, attachments=None, view=None):
+            if attachments is not None:
+                self.assertEqual(len(attachments), 1)
                 capture(attachments[0], embed)
             else:
                 self.assertIsNone(attachments)
@@ -198,7 +211,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             return message
 
         ctx.send.side_effect = send
-        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+        with patch('cogs.deathbattle.simulate_battle', return_value=ko_turns()), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
             await ctx.command.invoke(ctx)
         ctx.send.assert_awaited_once()
         for member in members:
@@ -271,7 +285,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx = await self.context('y deathbattle "Mago Lunar" <@!123>', [member])
         edits = AsyncMock()
         ctx.send.return_value.edit = edits
-        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+        with patch('cogs.deathbattle.simulate_battle', return_value=ko_turns()), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
             await ctx.command.invoke(ctx)
 
         self.assertEqual(len(self.history.updates), 1)
@@ -281,11 +296,14 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         document = update['$setOnInsert']
         self.assertEqual(document['scope'], 'dm:7')
         self.assertIn('finished_at', document)
+        self.assertEqual(document['final'], 'ko')
+        self.assertEqual(document['turns'], len(ko_turns()))
 
         final = edits.await_args_list[-1].kwargs['embed']
         winner_name, = [f.name for f in final.fields if f.value != '0/100 PV']
         loser_name, = [f.name for f in final.fields if f.value == '0/100 PV']
         self.assertIn(winner_name, final.title)
+        self.assertIn('Historial cara a cara', final.description)
         keys = {'Mago Lunar': 'name:mago lunar', 'Friday': 'user:123'}
         self.assertEqual(document['winner'], {'key': keys[winner_name], 'name': winner_name})
         self.assertEqual(document['loser'], {'key': keys[loser_name], 'name': loser_name})
@@ -308,6 +326,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([f.value for f in final.fields], ['10/100 PV', '32/100 PV'])
         self.assertEqual(self.history.documents[500]['winner']['key'], 'name:sol')
         self.assertEqual(self.history.documents[500]['loser']['key'], 'name:luna')
+        self.assertEqual(self.history.documents[500]['final'], 'huida')
+        self.assertEqual(self.history.documents[500]['turns'], 1)
+        self.assertIn('Historial cara a cara: Luna 0 – 1 Sol', final.description)
         pool, = choose.call_args.args
         self.assertCountEqual(pool, ('😆', '😂', '🤣', '😹', '🐔'))
         message.add_reaction.assert_awaited_once_with(pool[-1])
@@ -319,7 +340,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         guild = SimpleNamespace(id=99)
         ctx = await self.context('y deathbattle "Mago Lunar" <@!123>', [member], guild=guild)
         ctx.send.return_value.edit = AsyncMock()
-        with patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+        with patch('cogs.deathbattle.simulate_battle', return_value=ko_turns()), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
             await ctx.command.invoke(ctx)
 
         self.assertEqual(len(self.history.updates), 1)
@@ -642,3 +664,288 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum('+100 XP' in text for text in outcomes), 3)
         self.assertEqual(sum('UTC' in text for text in outcomes), 1)
         self.assertEqual(len(self.history.documents), 4)
+
+    async def fight_with_posters(self, *, args='<@123>', mentions=None, turns=None,
+                                 message_id=500, guild_id=99):
+        """Corre una pelea capturando las carteleras que se envían al canal."""
+        rival = SimpleNamespace(id=123, display_name='Martina', bot=False)
+        mentions = [rival] if mentions is None else mentions
+        guild = SimpleNamespace(id=guild_id) if guild_id is not None else None
+        ctx = await self.context('y pelea ' + args, mentions, guild=guild)
+        ctx.message.id = message_id
+        ctx.author.bot = False
+        posters = []
+
+        async def send(*sent, **kwargs):
+            poster = SimpleNamespace(id=1000 + len(posters), channel=ctx.channel,
+                                     edit=AsyncMock(), add_reaction=AsyncMock())
+            posters.append(poster)
+            return poster
+
+        ctx.send = AsyncMock(side_effect=send)
+        with self.fight_patches(turns):
+            await ctx.command.invoke(ctx)
+        return ctx, posters
+
+    def fight_patches(self, turns=None):
+        """Parches del motor para correr peleas (y revanchas) en las pruebas."""
+        if turns is None:
+            turns = [Turn(0, (40, 0), 40, '{a} golpea a {d}')]
+        stack = ExitStack()
+        stack.enter_context(patch('cogs.deathbattle.simulate_battle', return_value=turns))
+        stack.enter_context(patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)))
+        stack.enter_context(patch('cogs.deathbattle.render_battle_card',
+                                  side_effect=lambda *a, **kw: BytesIO(b'card')))
+        stack.enter_context(patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock))
+        return stack
+
+    def closing_embed(self, poster):
+        return poster.edit.await_args.kwargs['embed']
+
+    def rematch_button(self, poster):
+        view = next(call.kwargs['view'] for call in poster.edit.await_args_list
+                    if call.kwargs.get('view') is not None)
+        return view, next(button for button in view.children if button.label == 'Revancha')
+
+    def martina_of(self, ctx):
+        return next(member for member in ctx.message.mentions if member.id == 123)
+
+    async def test_cierre_muestra_marcador_historico_desde_la_primera_pelea(self):
+        ctx, posters = await self.fight_with_posters()
+
+        closing = self.closing_embed(posters[0])
+        self.assertIn('Historial cara a cara: Ernesto 1 – 0 Martina', closing.description)
+
+    async def test_marcador_cuenta_peleas_invertidas_y_tambien_en_exhibiciones(self):
+        self.record_fight('a', 'guild:99', 'user:123', 'user:42',
+                          winner_name='Martina', loser_name='Ernesto')
+        self.record_fight('b', 'guild:99', 'user:123', 'user:42')
+        self.record_fight('c', 'guild:99', 'user:42', 'user:123')
+
+        ctx, posters = await self.fight_with_posters()
+        self.assertIn('Historial cara a cara: Ernesto 2 – 2 Martina',
+                      self.closing_embed(posters[0]).description)
+
+        fled = [Turn(1, (10, 32), 12, '{a} golpea a {d}', defender_fled=True)]
+        ctx, posters = await self.fight_with_posters(args='Luna Sol', mentions=[],
+                                                     turns=fled, message_id=501)
+        self.assertIn('Historial cara a cara: Luna 0 – 1 Sol',
+                      self.closing_embed(posters[0]).description)
+
+    async def test_fallo_de_guardado_no_muestra_marcador(self):
+        self.history.update_one = Mock(side_effect=PyMongoError('sin conexión'))
+        with self.assertLogs('cogs.deathbattle', level='ERROR'):
+            ctx, posters = await self.fight_with_posters()
+
+        self.assertEqual(self.history.documents, {})
+        self.assertTrue(any('no pude confirmar' in str(call.args)
+                            for call in ctx.send.call_args_list if call.args))
+        self.assertNotIn('Historial', self.closing_embed(posters[0]).description)
+
+    async def test_fallo_de_estadisticas_no_inventa_marcador(self):
+        self.history.count_documents = Mock(side_effect=PyMongoError('sin conexión'))
+        with self.assertLogs('cogs.deathbattle', level='ERROR'):
+            ctx, posters = await self.fight_with_posters()
+
+        self.assertIn(500, self.history.documents)
+        closing = self.closing_embed(posters[0])
+        self.assertNotIn('Historial', closing.description)
+        self.assertIn('+100 XP', closing.description)
+
+    async def test_registra_final_y_turnos_de_nuevas_peleas(self):
+        ctx, posters = await self.fight_with_posters()
+        self.assertEqual(self.history.documents[500]['final'], 'ko')
+        self.assertEqual(self.history.documents[500]['turns'], 1)
+
+        fled = [Turn(1, (10, 32), 12, '{a} golpea a {d}', defender_fled=True)]
+        ctx, posters = await self.fight_with_posters(turns=fled, message_id=501)
+        self.assertEqual(self.history.documents[501]['final'], 'huida')
+        self.assertEqual(self.history.documents[501]['turns'], 1)
+
+    async def test_boton_revancha_solo_con_participantes_humanos(self):
+        # Dos personajes sin cuentas: cierre sin botón.
+        ctx, posters = await self.fight_with_posters(args='Luna Sol', mentions=[])
+        self.assertTrue(all(call.kwargs.get('view') is None
+                            for call in posters[0].edit.await_args_list))
+
+        # Una cuenta humana involucrada: botón de Revancha en el cierre.
+        ctx, posters = await self.fight_with_posters(args='<@123> Dragón', message_id=501)
+        view, button = self.rematch_button(posters[0])
+        self.assertEqual(button.label, 'Revancha')
+        self.assertEqual(view.humans, {123})
+
+    async def test_revancha_restringida_unica_y_conserva_rivales_orden_y_xp(self):
+        ctx, posters = await self.fight_with_posters()
+        view, button = self.rematch_button(posters[0])
+        martina = self.martina_of(ctx)
+
+        # Quien no participó no puede pedir la revancha.
+        outsider = SimpleNamespace(user=SimpleNamespace(id=999), response=AsyncMock())
+        self.assertFalse(await view.interaction_check(outsider))
+        outsider.response.send_message.assert_awaited_once()
+
+        # Un participante humano la pide: se abre una sola cartelera nueva.
+        interaction = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock(),
+                                     followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches():
+            await button.callback(interaction)
+        interaction.response.defer.assert_awaited_once()
+        self.assertEqual(len(posters), 2)
+        self.assertNotEqual(posters[1].id, posters[0].id)
+
+        # Mismos rivales en el mismo orden, sin menciones ni comandos como texto.
+        rematch_start = ctx.send.call_args_list[1].kwargs
+        self.assertEqual([f.name for f in rematch_start['embed'].fields], ['Ernesto', 'Martina'])
+        self.assertIs(rematch_start['allowed_mentions'].everyone, False)
+        for call in ctx.send.call_args_list:
+            self.assertFalse(call.args)
+
+        # Registro con id único de la revancha y reglas de XP originales.
+        self.assertIn(500, self.history.documents)
+        self.assertIn(posters[1].id, self.history.documents)
+        rematch_doc = self.history.documents[posters[1].id]
+        self.assertEqual(rematch_doc['scope'], 'guild:99')
+        self.assertEqual({rematch_doc['winner']['key'], rematch_doc['loser']['key']},
+                         {'user:42', 'user:123'})
+        closing = self.closing_embed(posters[1])
+        self.assertIn('+100 XP', closing.description)
+        self.assertIn('Historial cara a cara: Ernesto 2 – 0 Martina', closing.description)
+
+        # Una sola revancha por cartelera: el segundo clic se rechaza.
+        second = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock())
+        await button.callback(second)
+        second.response.send_message.assert_awaited_once()
+        self.assertIn('revancha', second.response.send_message.await_args.args[0])
+        self.assertEqual(len(posters), 2)
+
+        # La cartelera original queda sin botones.
+        posters[0].edit.assert_any_await(view=None)
+
+    async def test_revancha_de_exhibicion_no_otorga_xp(self):
+        ctx, posters = await self.fight_with_posters(args='<@123> Dragón')
+        view, button = self.rematch_button(posters[0])
+        martina = self.martina_of(ctx)
+
+        interaction = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock(),
+                                     followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches():
+            await button.callback(interaction)
+        self.assertEqual(len(posters), 2)
+
+        rematch_doc = self.history.documents[posters[1].id]
+        self.assertNotIn('xp_day', rematch_doc)
+        closing = self.closing_embed(posters[1])
+        self.assertNotIn('+100 XP', closing.description)
+        self.assertIn('Historial cara a cara: Martina 2 – 0 Dragón', closing.description)
+
+    async def test_revancha_comparte_bloqueo_por_canal_con_el_comando(self):
+        ctx, posters = await self.fight_with_posters()
+        view, button = self.rematch_button(posters[0])
+        martina = self.martina_of(ctx)
+        max_concurrency = ctx.command._max_concurrency
+
+        # Canal ocupado por el comando: la revancha se rechaza sin arrancar.
+        await max_concurrency.acquire(ctx)
+        busy = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock())
+        await button.callback(busy)
+        busy.response.send_message.assert_awaited_once()
+        self.assertIn('Ya hay un combate', busy.response.send_message.await_args.args[0])
+        self.assertEqual(len(posters), 1)
+        self.assertFalse(view.used)
+        await max_concurrency.release(ctx)
+
+        # Revancha en curso: el comando queda bloqueado en el mismo canal.
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def send(*sent, **kwargs):
+            poster = SimpleNamespace(id=1000 + len(posters), channel=ctx.channel,
+                                     edit=AsyncMock(), add_reaction=AsyncMock())
+            posters.append(poster)
+            if len(posters) == 2:
+                async def block(**kw):
+                    started.set()
+                    await resume.wait()
+                poster.edit = AsyncMock(side_effect=block)
+            return poster
+
+        ctx.send = AsyncMock(side_effect=send)
+        interaction = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock(),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches():
+            rematch = asyncio.create_task(button.callback(interaction))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=3)
+                other = await self.context('y pelea C D', guild=SimpleNamespace(id=99))
+                other.channel.id = ctx.channel.id
+                with self.assertRaises(commands.MaxConcurrencyReached):
+                    await other.command.invoke(other)
+            finally:
+                resume.set()
+            await rematch
+        self.assertIn(posters[1].id, self.history.documents)
+
+    async def test_clic_tardio_retira_los_botones_al_expirar(self):
+        ctx, posters = await self.fight_with_posters()
+        view, button = self.rematch_button(posters[0])
+
+        await view.on_timeout()
+        posters[0].edit.assert_any_await(view=None)
+
+    async def test_revancha_de_exhibicion_entre_humanos_convocada_por_tercero_no_da_xp(self):
+        # El tercero (autor 42) convoca a dos humanos: sin XP ni en la pelea
+        # ni en sus revanchas, aunque el clic lo haga un participante.
+        leo = SimpleNamespace(id=456, display_name='Leo', bot=False)
+        martina_member = SimpleNamespace(id=123, display_name='Martina', bot=False)
+        ctx, posters = await self.fight_with_posters(args='<@123> <@456>',
+                                                     mentions=[martina_member, leo])
+        self.assertNotIn('xp_day', self.history.documents[500])
+        self.assertNotIn('+100 XP', self.closing_embed(posters[0]).description)
+
+        martina = self.martina_of(ctx)
+        view, button = self.rematch_button(posters[0])
+        interaction = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock(),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches():
+            await button.callback(interaction)
+        rematch_doc = self.history.documents[posters[1].id]
+        self.assertNotIn('xp_day', rematch_doc)
+        self.assertNotIn('+100 XP', self.closing_embed(posters[1]).description)
+
+        # Revancha encadenada: sigue heredando el autor del comando original.
+        chained_view, chained_button = self.rematch_button(posters[1])
+        chained = SimpleNamespace(user=martina, message=posters[1], response=AsyncMock(),
+                                  followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches():
+            await chained_button.callback(chained)
+        self.assertNotIn('xp_day', self.history.documents[posters[2].id])
+        self.assertNotIn('+100 XP', self.closing_embed(posters[2]).description)
+
+    async def test_cuentas_con_mismo_apodo_quedan_distinguidas(self):
+        sombra_a = SimpleNamespace(id=10, display_name='Sombra', name='sombra_a', bot=False)
+        sombra_b = SimpleNamespace(id=11, display_name='Sombra', name='sombra_b', bot=False)
+        ctx, posters = await self.fight_with_posters(args='<@10> <@11>',
+                                                    mentions=[sombra_a, sombra_b])
+
+        # Cartelera con etiquetas inequívocas (con markdown escapado).
+        fields = ctx.send.call_args.kwargs['embed'].fields
+        self.assertEqual([f.name for f in fields], ['sombra\\_a', 'sombra\\_b'])
+        # Narración y marcador histórico con las mismas etiquetas.
+        closing = self.closing_embed(posters[0])
+        self.assertIn('sombra\\_a golpea a sombra\\_b', closing.description)
+        self.assertIn('Historial cara a cara: sombra\\_a 1 – 0 sombra\\_b', closing.description)
+        # Claves por ID e identidad histórica intactas.
+        document = self.history.documents[500]
+        self.assertEqual(document['winner'], {'key': 'user:10', 'name': 'sombra_a'})
+        self.assertEqual(document['loser'], {'key': 'user:11', 'name': 'sombra_b'})
+
+    async def test_cierre_indica_si_termino_por_ko_o_por_huida(self):
+        ctx, posters = await self.fight_with_posters()
+        closing = self.closing_embed(posters[0])
+        self.assertIn('por KO', closing.title)
+        self.assertIn('Turno 1', closing.description)
+
+        fled = [Turn(1, (10, 32), 12, '{a} golpea a {d}', defender_fled=True)]
+        ctx, posters = await self.fight_with_posters(turns=fled, message_id=501)
+        closing = self.closing_embed(posters[0])
+        self.assertIn('por huida', closing.title)
+        self.assertIn('Turno 1', closing.description)

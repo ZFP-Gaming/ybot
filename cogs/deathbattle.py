@@ -15,6 +15,8 @@ from leaderboard import ranking_badge, send_ranking
 
 logger = logging.getLogger(__name__)
 
+REMATCH_TIMEOUT = 300
+
 
 def battle_scope(ctx):
     return f'guild:{ctx.guild.id}' if ctx.guild is not None else f'dm:{ctx.channel.id}'
@@ -90,6 +92,93 @@ def is_bot(member):
     return getattr(member, 'bot', False)
 
 
+class RematchView(discord.ui.View):
+    """Botón de Revancha del cierre: una sola por cartelera y sólo para los
+    participantes humanos originales. Comparte el bloqueo por canal con el
+    comando `pelea`, conserva rivales, orden y reglas de XP de la pelea
+    original, y no menciona a nadie ni construye comandos como texto."""
+
+    def __init__(self, cog, ctx, fighters, names):
+        super().__init__(timeout=REMATCH_TIMEOUT)
+        self.cog = cog
+        self.ctx = ctx
+        self.fighters = fighters
+        self.names = names
+        self.message = None
+        self.used = False
+        self.humans = {member.id for _, member in fighters
+                       if member is not None and not is_bot(member)}
+        if self.humans:
+            button = discord.ui.Button(label='Revancha', emoji='🔁',
+                                       style=discord.ButtonStyle.primary)
+            button.callback = self.rematch
+            self.add_item(button)
+
+    @property
+    def has_rematch(self):
+        return bool(self.humans)
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id not in self.humans:
+            await self._deny(interaction,
+                             'Sólo los participantes humanos de esta pelea pueden pedir la revancha.')
+            return False
+        return True
+
+    async def _deny(self, interaction, text):
+        try:
+            await interaction.response.send_message(text, ephemeral=True)
+        except discord.HTTPException:
+            logger.warning('No pude responder al clic en Revancha')
+
+    async def rematch(self, interaction):
+        if self.used:
+            await self._deny(interaction, 'Esta pelea ya tuvo su revancha.')
+            return
+        # Mismo bloqueo por canal que el comando: la clave del semáforo es el canal.
+        semaphore_message = interaction.message if interaction.message is not None else self.ctx.message
+        max_concurrency = self.cog.battle._max_concurrency
+        try:
+            await max_concurrency.acquire(semaphore_message)
+        except commands.MaxConcurrencyReached:
+            await self._deny(interaction,
+                             'Ya hay un combate en este canal. Espera a que termine para pedir la revancha.')
+            return
+        self.used = True
+        try:
+            await interaction.response.defer()
+            # Conserva rivales, orden y etiquetas; la elegibilidad de XP se
+            # sigue evaluando con el autor del comando original, así que una
+            # exhibición convocada por un tercero nunca se convierte en duelo
+            # con XP. El registro usa el id de la nueva cartelera, único por
+            # revancha.
+            await self.cog._fight(self.ctx, self.fighters, record_id=None,
+                                  names=self.names)
+        except Exception:
+            self.used = False
+            logger.exception('No pude iniciar la revancha de la pelea %s', self.ctx.message.id)
+            try:
+                await interaction.followup.send(
+                    'No pude iniciar la revancha. Intenta de nuevo más tarde.', ephemeral=True)
+            except discord.HTTPException:
+                logger.warning('No pude avisar del fallo de la revancha de %s', self.ctx.message.id)
+        finally:
+            await max_concurrency.release(semaphore_message)
+        self.stop()
+        await self._remove_buttons()
+
+    async def _remove_buttons(self):
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(view=None)
+        except discord.HTTPException:
+            logger.warning('No pude retirar el botón de Revancha de %s', self.ctx.message.id)
+
+    async def on_timeout(self):
+        await self._remove_buttons()
+
+
 class DeathBattle(commands.Cog):
     def __init__(self, history):
         self.history = history
@@ -124,6 +213,21 @@ class DeathBattle(commands.Cog):
                 return
             names = tuple(m.name for m in members)
 
+        await self._fight(ctx, fighters, record_id=ctx.message.id, names=names)
+
+    async def _fight(self, ctx, fighters, *, record_id, names=None):
+        """Ejecuta una pelea completa por turnos y registra el resultado.
+
+        `record_id` identifica el documento del historial: el comando usa el
+        id del mensaje que lo invocó y una revancha el de su nueva cartelera.
+        `names` son las etiquetas ya desambiguadas por el comando (cuentas con
+        el mismo apodo se muestran por su usuario); las revanchas las heredan.
+        La elegibilidad de XP se evalúa siempre con el autor del comando
+        original, nunca con quien pulsa Revancha.
+        """
+        members = [member for _, member in fighters]
+        if names is None:
+            names = tuple(name for name, _ in fighters)
         avatars = await asyncio.gather(*(read_avatar(m) for m in members))
         card = await asyncio.to_thread(render_battle_card, names, avatars)
         labels = tuple(display_text(n) for n in names)
@@ -131,19 +235,27 @@ class DeathBattle(commands.Cog):
         with card:
             poster = discord.File(card, filename='deathbattle.png')
             message = await ctx.send(embed=embed, file=poster, allowed_mentions=discord.AllowedMentions.none())
+        if record_id is None:
+            record_id = message.id
+        rematch = RematchView(self, ctx, fighters, names)
+        rematch.message = message
 
         for number, turn in enumerate(simulate_battle(), 1):
             await asyncio.sleep(2)
             text = turn.narrate(labels)
             if 0 in turn.hp or turn.defender_fled:
-                title = f'🏆 ¡Victoria de {labels[turn.attacker]}!'
+                ending = 'huida' if turn.defender_fled else 'KO'
+                title = f'🏆 ¡Victoria de {labels[turn.attacker]} por {ending}!'
                 embed = scoreboard(labels, turn.hp, title, f'Turno {number} · {text}')
                 final_card = await asyncio.to_thread(render_battle_card, names, avatars, loser=1 - turn.attacker)
                 with final_card:
                     poster = discord.File(final_card, filename='deathbattle-final.png')
                     embed.set_image(url=f'attachment://{poster.filename}')
-                    await message.edit(embed=embed, attachments=[poster])
-                await self.record_result(ctx, message, embed, fighters, turn.attacker)
+                    await message.edit(embed=embed, attachments=[poster],
+                                       view=rematch if rematch.has_rematch else None)
+                await self.record_result(ctx, message, embed, fighters, turn.attacker,
+                                         record_id=record_id, names=names,
+                                         turns=number, fled=turn.defender_fled)
                 if turn.defender_fled:
                     try:
                         await message.add_reaction(random.choice(('😆', '😂', '🤣', '😹', '🐔')))
@@ -152,17 +264,21 @@ class DeathBattle(commands.Cog):
                 return
             await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
 
-    async def record_result(self, ctx, message, embed, fighters, winner):
+    async def record_result(self, ctx, message, embed, fighters, winner, *,
+                            record_id, names, turns, fled):
         members = [member for _, member in fighters]
         eligible = (all(members) and not any(is_bot(m) for m in members)
                     and members[0].id != members[1].id
                     and ctx.author.id in (member.id for member in members))
-        participants = [{'key': fighter_key(name, member), 'name': name} for name, member in fighters]
+        participants = [{'key': fighter_key(name, member), 'name': label}
+                        for (name, member), label in zip(fighters, names)]
         result = {
             'scope': battle_scope(ctx),
             'finished_at': datetime.now(timezone.utc),
             'winner': participants[winner],
             'loser': participants[1 - winner],
+            'final': 'huida' if fled else 'ko',
+            'turns': turns,
         }
         if eligible:
             result['xp_day'] = result['finished_at'].strftime('%Y-%m-%d')
@@ -170,21 +286,45 @@ class DeathBattle(commands.Cog):
         try:
             async with self._xp_lock:
                 outcome = await asyncio.to_thread(
-                    self.history.update_one, {'_id': ctx.message.id},
+                    self.history.update_one, {'_id': record_id},
                     {'$setOnInsert': result}, upsert=True)
                 if outcome.upserted_id is not None and eligible:
                     reward = await self.reward_text(ctx, result)
         except PyMongoError:
-            logger.exception('Error al guardar la pelea %s', ctx.message.id)
+            logger.exception('Error al guardar la pelea %s', record_id)
             await ctx.send('Terminó la pelea, pero no pude confirmar que se guardara el resultado.')
             return
-        if reward is None:
+        # Marcador histórico cara a cara del scope; sin datos confirmados no
+        # se muestra nada (nunca se inventa el marcador).
+        head_to_head = await self.head_to_head_text(result['scope'], participants)
+        lines = [embed.description]
+        if head_to_head is not None:
+            lines.append(head_to_head)
+        if reward is not None:
+            lines.append(reward)
+        if len(lines) == 1:
             return
-        embed.description = f'{embed.description}\n{reward}'
+        embed.description = '\n'.join(lines)
         try:
             await message.edit(embed=embed)
         except discord.HTTPException:
-            logger.warning('No pude anunciar la XP de la pelea %s', ctx.message.id)
+            logger.warning('No pude anunciar la XP de la pelea %s', record_id)
+
+    async def head_to_head_text(self, scope, participants):
+        """Texto del marcador histórico entre ambos rivales, o None si el
+        historial no se puede consultar (no se inventa el marcador)."""
+        first, second = participants
+        try:
+            wins_first, wins_second = await asyncio.gather(*(
+                asyncio.to_thread(self.history.count_documents,
+                                  {'scope': scope, 'winner.key': winner, 'loser.key': loser})
+                for winner, loser in ((first['key'], second['key']),
+                                      (second['key'], first['key']))))
+        except PyMongoError:
+            logger.exception('Error al consultar el historial cara a cara')
+            return None
+        return (f'Historial cara a cara: {display_text(first["name"])} {wins_first} '
+                f'– {wins_second} {display_text(second["name"])}')
 
     async def reward_text(self, ctx, result):
         """Calcula el texto de recompensa de una victoria recién insertada.
