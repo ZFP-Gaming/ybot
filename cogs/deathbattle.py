@@ -619,9 +619,24 @@ class DeathBattle(commands.Cog):
             return ('No pude actualizar el rol de campeón. Revisa el permiso «Gestionar roles» '
                     'y la posición del rol del bot; vuelve a consultar el ranking para reintentar.')
 
+    async def visible_in_ranking(self, ctx, key):
+        if not key.startswith('user:'):
+            return True  # Los personajes no son cuentas de Discord.
+        user_id = int(key[5:])
+        if user_id == ctx.bot.user.id:
+            return False
+        member = ctx.guild.get_member(user_id) if ctx.guild else None
+        user = member or ctx.bot.get_user(user_id)
+        if user is None:
+            try:
+                user = await ctx.bot.fetch_user(user_id)
+            except discord.NotFound:
+                return False
+        return not is_bot(user)
+
     @commands.command(aliases=['toppeleas'])
     async def top(self, ctx):
-        """Muestra al campeón de Death Battle y el resto del ranking por victorias."""
+        """Muestra el ranking de victorias de Death Battle sin cuentas bot."""
         scope = battle_scope(ctx)
         warning = None
         try:
@@ -639,6 +654,15 @@ class DeathBattle(commands.Cog):
 
         if not rows:
             await ctx.send('Todavía no hay peleas registradas aquí.')
+            return
+
+        try:
+            rows = [row for row in rows if await self.visible_in_ranking(ctx, row['_id'])]
+        except discord.HTTPException:
+            await ctx.send('No pude verificar las cuentas del ranking. Intenta de nuevo más tarde.')
+            return
+        if not rows:
+            await ctx.send('No hay participantes que mostrar en el ranking.')
             return
 
         lines = []

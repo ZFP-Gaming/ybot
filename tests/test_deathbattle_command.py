@@ -256,6 +256,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.signatures.find_one.return_value = None
         await self.bot.load_extension('cogs.deathbattle')
         self.bot._connection.user = SimpleNamespace(id=1)
+        self.bot.fetch_user = AsyncMock(side_effect=lambda uid: fake_member(uid, str(uid)))
         # Las pruebas de KO usan un duelo reproducible.
         self.enterContext(patch('cogs.deathbattle.simulate_battle',
                                 side_effect=lambda: simulate_battle(random.Random(0))))
@@ -818,14 +819,27 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum('👑' in line for line in lines), 1)
         # Los demás quedan ordenados por victorias, sin repetir al campeón.
         self.assertIn('Bruja', lines[1])
-        self.assertIn('Botardo', lines[2])
-        self.assertIn('Partido', lines[3])
+        self.assertNotIn('Botardo', '\n'.join(lines))
+        self.assertIn('Partido', lines[2])
         self.assertEqual(sum('Ernesto' in line for line in lines), 1)
         # El título derivado también recibe el rol exacto.
         role = guild.champion_role()
         self.assertEqual(role.name, CHAMPION_ROLE_NAME)
         self.assert_given_role(ernesto, role)
         botardo.add_roles.assert_not_awaited()
+
+    async def test_top_en_dm_con_solo_bots_no_muestra_ranking(self):
+        self.record_fight('a', 'dm:7', 'user:1', 'user:42')
+        self.record_fight('b', 'dm:7', 'user:777', 'user:42')
+        self.bot.fetch_user.side_effect = None
+        self.bot.fetch_user.return_value = fake_member(777, 'Botardo', bot=True)
+
+        ctx = await self.context('y top')
+        await ctx.command.invoke(ctx)
+
+        self.bot.fetch_user.assert_awaited_once_with(777)
+        self.assertIn('No hay participantes', self.sent_text(ctx))
+        self.assertNotIn('embed', ctx.send.call_args.kwargs)
 
     async def test_primer_ganador_humano_sin_historial_se_corona(self):
         ernesto = fake_member(42, 'Ernesto')
