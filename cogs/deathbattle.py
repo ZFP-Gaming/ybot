@@ -26,7 +26,10 @@ SECOND_SIGNATURE_LEVEL = 50
 CHAMPION_ROLE = '🇨🇱 campeón chileno'
 CHAMPION_PROTECTION = timedelta(hours=1)  # El titular no acumula rachas en su contra.
 TITLE_DEFENSES = 2  # Desafíos elegibles consecutivos que un retador debe ganar.
-CARRY_USER_ID = 121417708469223428
+VICTORY_EMOJIS = {
+    121417708469223428: 'CARRY',
+    343505884862873601: '5munismo',
+}
 USER_MENTION = re.compile(r'<@!?(\d+)>')
 
 
@@ -367,13 +370,14 @@ class DeathBattle(commands.Cog):
                     except discord.HTTPException:
                         logger.warning('No pude añadir la reacción de huida a la pelea %s', ctx.message.id)
                 winner = members[turn.attacker]
-                if ctx.guild is not None and winner is not None and winner.id == CARRY_USER_ID:
-                    carry = discord.utils.get(ctx.guild.emojis, name='CARRY')
-                    if carry is not None:
+                if ctx.guild is not None and winner is not None and winner.id in VICTORY_EMOJIS:
+                    emoji_name = VICTORY_EMOJIS[winner.id]
+                    emoji = discord.utils.get(ctx.guild.emojis, name=emoji_name)
+                    if emoji is not None:
                         try:
-                            await message.add_reaction(carry)
+                            await message.add_reaction(emoji)
                         except discord.HTTPException:
-                            logger.warning('No pude añadir :CARRY: a la pelea %s', record_id)
+                            logger.warning('No pude añadir :%s: a la pelea %s', emoji_name, record_id)
                 return
             await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
 

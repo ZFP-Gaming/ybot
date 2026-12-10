@@ -390,17 +390,21 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertEqual(final[i], colors[i])
 
-    async def test_carry_solo_si_gana_la_cuenta_y_el_servidor_tiene_el_emoji(self):
+    async def test_reaccion_de_victoria_solo_para_su_cuenta_y_con_emoji_disponible(self):
         carry = SimpleNamespace(name='CARRY')
-        member = fake_member(121417708469223428, 'Martina')
+        comunismo = SimpleNamespace(name='5munismo')
         guild = self.guild()
-        mention = f'<@{member.id}>'
-        for rivals, emojis, expected in [
-            (f'{mention} <Dragón>', [carry], True),
-            (f'<Dragón> {mention}', [carry], False),
-            (f'{mention} <Dragón>', [], False),
+        for user_id, wins, emojis, expected in [
+            (121417708469223428, True, [comunismo, carry], carry),
+            (343505884862873601, True, [carry, comunismo], comunismo),
+            (343505884862873601, False, [comunismo], None),
+            (343505884862873601, True, [carry], None),
+            (123, True, [carry, comunismo], None),
         ]:
-            with self.subTest(rivals=rivals, emojis=emojis):
+            with self.subTest(user_id=user_id, wins=wins, emojis=emojis):
+                member = fake_member(user_id, 'Martina')
+                mention = f'<@{member.id}>'
+                rivals = f'{mention} <Dragón>' if wins else f'<Dragón> {mention}'
                 guild.emojis = emojis
                 ctx = await self.context(f'y pelea {rivals}', [member], guild=guild)
                 with patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
@@ -408,8 +412,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
                      patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
                     await ctx.command.invoke(ctx)
                 reaction = ctx.send.return_value.add_reaction
-                if expected:
-                    reaction.assert_awaited_once_with(carry)
+                if expected is not None:
+                    reaction.assert_awaited_once_with(expected)
                 else:
                     reaction.assert_not_awaited()
 
