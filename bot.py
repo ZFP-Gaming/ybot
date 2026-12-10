@@ -7,7 +7,7 @@ import pdb # pdb.set_trace()
 import pymongo
 import wikipedia
 import time
-import youtube_dl
+import yt_dlp
 import validators
 import urllib.request
 import shutil
@@ -616,6 +616,27 @@ async def wiki(ctx, *, query):
     except:
         await ctx.send('No encontré resultados')
 
+def download_song(url, directory):
+    options = {
+        'format': 'bestaudio/best',
+        'quiet': True,
+        'outtmpl': os.path.join(directory, 'song.%(ext)s'),
+        'noplaylist': True,
+        'playlist_items': '1',
+        'postprocessors': [{
+            'key': 'FFmpegExtractAudio',
+            'preferredcodec': 'mp3',
+            'preferredquality': '192',
+        }],
+    }
+    with yt_dlp.YoutubeDL(options) as downloader:
+        downloader.download([url])
+    song = os.path.join(directory, 'song.mp3')
+    if not os.path.isfile(song):
+        raise FileNotFoundError('La descarga no generó el MP3.')
+    return song
+
+
 @bot.command()
 async def play(ctx, *, query):
     id = ctx.message.author.id
@@ -630,43 +651,31 @@ async def play(ctx, *, query):
         if ctx.author.voice and ctx.voice_client and voice_client:
             url = query if validators.url(query) else youtube_search(query)
             if url:
-                song_there = os.path.isfile("song.mp3")
-                try:
-                    if song_there:
-                        os.remove("song.mp3")
-                        print("Removed old song file")
-                except PermissionError:
-                    print("Trying to delete song file, but it's being played")
-                    return
-
-                ydl_opts = {
-                    'format': 'bestaudio/best',
-                    'quiet': True,
-                    'postprocessors': [{
-                        'key': 'FFmpegExtractAudio',
-                        'preferredcodec': 'mp3',
-                        'preferredquality': '192',
-                    }],
-                }
-                try:
-                    with youtube_dl.YoutubeDL(ydl_opts) as ydl:
-                        print("Downloading audio now\n")
-                        ydl.download([url])
-                except:
-                    print('Error in song download')
-
-                for file in os.listdir("./"):
-                    if file.endswith(".mp3"):
-                        name = file
-                        print(f"Renamed File: {file}\n")
-                        os.rename(file, "song.mp3")
-
                 vc = ctx.voice_client
-                if not vc.is_playing():
-                    vc.play(discord.FFmpegPCMAudio("song.mp3"), after=lambda x: check_queue(vc))
-                    vc.source = discord.PCMVolumeTransformer(vc.source)
-                    vc.source.volume = 0.07
-                    await ctx.send(f'Reproduciendo {url}')
+                if vc.is_playing():
+                    return
+                staging = tempfile.TemporaryDirectory()
+
+                def finished(_error):
+                    staging.cleanup()
+                    check_queue(vc)
+
+                source = None
+                try:
+                    song = await asyncio.to_thread(download_song, url, staging.name)
+                    if vc.is_playing():
+                        staging.cleanup()
+                        return
+                    source = discord.PCMVolumeTransformer(discord.FFmpegPCMAudio(song), volume=0.07)
+                    vc.play(source, after=finished)
+                except (yt_dlp.utils.DownloadError, OSError, discord.ClientException):
+                    if source is not None:
+                        source.cleanup()
+                    staging.cleanup()
+                    logger.exception('No pude descargar o reproducir la canción')
+                    await ctx.send('No pude descargar o reproducir esa canción.')
+                    return
+                await ctx.send(f'Reproduciendo {url}')
             else:
                 await ctx.send('No encontré resultados')
     else:

@@ -11,7 +11,8 @@ dnspython>=2.2.0
 # Redis client (host passed as plain hostname)
 redis>=3.5.3,<4
 
-youtube-dl==2020.9.6
+# YouTube extraction needs the bundled challenge scripts and a JavaScript runtime.
+yt-dlp[default,deno]==2026.12.6
 
 beautifulsoup4>=4.9,<5
 Faker>=4.17
@@ -23,7 +24,7 @@ python-i18n==0.3.9
 PyYAML>=6.0
 replicate==1.0.7
 requests>=2.27,<3
-urllib3>=1.26,<2
+urllib3>=2.0.2,<3
 sentry-sdk>=1.10
 tweepy>=4.10,<5
 validators>=0.18
