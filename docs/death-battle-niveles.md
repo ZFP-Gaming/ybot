@@ -40,4 +40,4 @@ La recompensa va en el mensaje final del combate, no en otro mensaje por turno. 
 
 Al llegar al nivel 50, el mensaje también avisa que ya puedes nombrar tu segundo *signature move* con `y personalizar`. El primero está disponible incluso antes de tu primera pelea; ninguno modifica el daño.
 
-`y nivel` y su alias `y lvl` muestran tu tarjeta con nivel, título, XP total y una barra de progreso hasta el siguiente nivel. Para ver la tarjeta de otra cuenta, usa `y lvl @juanito` o `y nivel @juanito` seleccionando la mención en Discord. Al llegar a 100 se muestra el título Inmortal y se indica que es el nivel máximo, sin barra vacía ni promesa de nivel 101.
+`y nivel` y su alias `y lvl` muestran tu tarjeta con nivel, título, XP total y una barra de progreso hasta el siguiente nivel. Para ver la tarjeta de otra cuenta, usa `y lvl @juanito` o `y nivel @juanito` seleccionando la mención en Discord. La tarjeta del campeón vigente del servidor también lleva la insignia **👑 Campeón chileno**; esta no reemplaza el título de nivel ni aparece en privado. Al llegar a 100 se muestra el título Inmortal y se indica que es el nivel máximo, sin barra vacía ni promesa de nivel 101.

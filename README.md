@@ -28,9 +28,13 @@ Si participó al menos una persona, cualquiera de los combatientes humanos puede
 
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
 
-`y top` (o `y toppeleas`) muestra al campeón del servidor primero con 👑. Si aún no hay campeón, el bot corona a la cuenta humana del servidor con más victorias al consultar el ranking o al terminar la próxima pelea. Para quitarle el título, desafíalo tú y gánale por KO o por huida: recibes el rol `🇨🇱 campeón chileno` y el anterior campeón lo pierde, aunque tenga más victorias. Si pides **Revancha** en un duelo entre jugadores, tú eres el retador. Las exhibiciones y las victorias contra otros rivales no destronan al campeón.
+`y top` (o `y toppeleas`) muestra al campeón del servidor primero con 👑. Si aún no hay campeón, el bot corona a la cuenta humana del servidor con más victorias al consultar el ranking o al terminar la próxima pelea.
 
-El resto aparece con 🔴, ordenado por victorias. Los bots y personajes escritos conservan sus estadísticas, pero no reciben el rol. En privado, 👑 solo marca a quien tenga más victorias. Para entregar el rol en un servidor, el bot necesita **Gestionar roles** y su rol más alto debe estar por encima del de campeón. Si el rol no existe, el bot lo crea.
+La corona está protegida durante **1 hora** desde que se entrega. Puedes pelear mientras tanto: el historial y la XP siguen sus reglas habituales, pero ninguna victoria cuenta para quitar el título. Después de esa hora, **desafía al campeón y gánale dos veces seguidas**, por KO o por huida. Si ganas el primer desafío, puedes pedir **Revancha** para intentar la segunda victoria. Si pierdes tu desafío, pierdes tu avance; si otro retador le gana al campeón, ese retador empieza su propia racha. Las exhibiciones, los desafíos iniciados por el campeón y las peleas contra otros rivales no cuentan. Al ganar la corona recibes el rol `🇨🇱 campeón chileno`.
+
+Los campeones anteriores a esta regla conservan el título. Si no hay fecha de coronación guardada, se les puede desafiar de inmediato; también hacen falta dos victorias para destronarlos.
+
+El ranking muestra solo cuentas humanas de Discord. Los bots y los personajes escritos, incluidos los nombres ingresados por error, no aparecen; sus combates siguen disponibles en `y winrate`. Las demás cuentas humanas aparecen con 🔴, ordenadas por victorias. En privado, 👑 solo marca a quien tenga más victorias. Para entregar el rol en un servidor, el bot necesita **Gestionar roles** y su rol más alto debe estar por encima del de campeón. Si el rol no existe, el bot lo crea.
 
 `y ranking` muestra el karma. Usa `y ranking 2` o `y karma 2` para abrir directamente la segunda página.
 
@@ -40,7 +44,7 @@ Cada victoria anunciada por KO o huida se guarda con su fecha, ganador y perdedo
 
 ### Experiencia y niveles
 
-Usa `y nivel` o `y lvl` para ver tu tarjeta de nivel y cuánto te falta para subir. Para ver la de otra persona, escribe `y lvl @juanito` y selecciona su mención en Discord. Si desafías a otra persona, quien gane recibe **100 XP**, tanto por KO como por huida. Solo dan XP las primeras tres victorias contra el mismo rival por día UTC. Los duelos con bots, personajes o dos terceros siguen contando para `y winrate` y `y top`, pero no dan XP.
+Usa `y nivel` o `y lvl` para ver tu tarjeta de nivel y cuánto te falta para subir. Para ver la de otra persona, escribe `y lvl @juanito` y selecciona su mención en Discord. La tarjeta del titular del servidor también muestra **👑 Campeón chileno**, junto a su título de nivel. Si desafías a otra persona, quien gane recibe **100 XP**, tanto por KO como por huida. Solo dan XP las primeras tres victorias contra el mismo rival por día UTC. Los duelos con bots, personajes o dos terceros no dan XP; siguen contando para `y winrate` y, si gana una cuenta humana, para sus victorias en `y top`.
 
 La primera victoria válida te lleva al nivel 2. El nivel máximo es **100 · Inmortal**; los títulos no cambian las probabilidades de ganar. El progreso es propio de cada servidor o conversación privada y no incluye victorias previas a la activación de los niveles. Consulta la [curva de XP y los títulos](docs/death-battle-niveles.md).
 
