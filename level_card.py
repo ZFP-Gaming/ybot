@@ -18,7 +18,7 @@ def _safe_name(member):
     return discord.utils.escape_mentions(name)
 
 
-def level_embed(member, estado) -> discord.Embed:
+def level_embed(member, estado, *, is_champion=False) -> discord.Embed:
     """Construye la tarjeta de nivel para un miembro y su LevelProgress."""
     embed = discord.Embed(
         title=f"Nivel {estado.level} · {estado.title}",
@@ -26,6 +26,8 @@ def level_embed(member, estado) -> discord.Embed:
         color=discord.Colour.blue(),
     )
     embed.set_thumbnail(url=member.display_avatar.url)
+    if is_champion:
+        embed.description += "\n👑 Campeón chileno"
     embed.add_field(name="XP total", value=f"{_number(estado.xp)} XP", inline=True)
 
     if estado.next_cost is None:

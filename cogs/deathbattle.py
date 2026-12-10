@@ -1,10 +1,11 @@
 import asyncio
 import logging
+import math
 import random
 import re
 import secrets
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
 import discord
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 REMATCH_TIMEOUT = 300
 SECOND_SIGNATURE_LEVEL = 50
 CHAMPION_ROLE = '🇨🇱 campeón chileno'
+CHAMPION_PROTECTION = timedelta(hours=1)  # El titular no acumula rachas en su contra.
+TITLE_DEFENSES = 2  # Desafíos elegibles consecutivos que un retador debe ganar.
 CARRY_USER_ID = 121417708469223428
 USER_MENTION = re.compile(r'<@!?(\d+)>')
 
@@ -518,7 +521,15 @@ class DeathBattle(commands.Cog):
             logger.exception('Error al consultar la XP de Death Battle')
             await ctx.send('No pude consultar el historial. Intenta de nuevo más tarde.')
             return
-        await ctx.send(embed=level_embed(member, estado), allowed_mentions=discord.AllowedMentions.none())
+        champion = None
+        if ctx.guild is not None:
+            # La tarjeta solo lee al titular; no cubre vacantes ni modifica roles.
+            try:
+                champion = await asyncio.to_thread(self.champions.find_one, {'_id': ctx.guild.id})
+            except PyMongoError:
+                logger.exception('No pude verificar la insignia de campeón en %s', ctx.guild.id)
+        embed = level_embed(member, estado, is_champion=champion is not None and champion['user_id'] == member.id)
+        await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(usage='[@usuario o "personaje"]')
     async def winrate(self, ctx, *jugador: str):
@@ -568,9 +579,33 @@ class DeathBattle(commands.Cog):
 
         return await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
 
-    async def set_champion(self, guild, member):
+    async def set_champion(self, guild, member, *, streak=None):
+        """Registra al campeón con la marca de su coronación y reinicia
+        cualquier racha de retador heredada del titular anterior."""
+        await asyncio.to_thread(
+            self.champions.update_one, {'_id': guild.id},
+            {'$set': {'user_id': member.id,
+                      'crowned_at': datetime.now(timezone.utc),
+                      'streak': streak}},
+            upsert=True)
+
+    async def _save_streak(self, guild, streak):
+        """Persiste la racha del retador sin tocar la titularidad."""
         await asyncio.to_thread(self.champions.update_one, {'_id': guild.id},
-                                {'$set': {'user_id': member.id}}, upsert=True)
+                                {'$set': {'streak': streak}}, upsert=True)
+
+    def _protection_left(self, state):
+        """Tiempo de protección restante del titular, o None si no aplica.
+
+        Los titulares sin marca de coronación (datos antiguos) se prefieren
+        sin cooldown: siguen exigiendo dos victorias para ser destronados.
+        """
+        crowned_at = (state or {}).get('crowned_at')
+        if not crowned_at:
+            return None
+        if crowned_at.tzinfo is None:  # Fechas antiguas o ingenuas: asumimos UTC.
+            crowned_at = crowned_at.replace(tzinfo=timezone.utc)
+        return CHAMPION_PROTECTION - (datetime.now(timezone.utc) - crowned_at)
 
     async def current_champion(self, guild, rows=None, *, exclude=None):
         """Con el lock del servidor: conserva al titular o cubre un título vacante."""
@@ -590,21 +625,78 @@ class DeathBattle(commands.Cog):
         return None
 
     async def resolve_title(self, guild, victor, rival, challenger_id, record_id):
+        """Resuelve el título tras cada pelea registrada del servidor.
+
+        Un título vacante lo toma el primer ganador humano. Con titular, el
+        campeón queda protegido una hora desde su coronación (durante ella
+        no se acumulan rachas en su contra) y después un retador necesita
+        dos desafíos elegibles consecutivos ganados para destronarlo; la
+        revancha cuenta como segundo desafío si la inicia el propio
+        retador. Las exhibiciones y duelos ajenos no cuentan.
+        """
         # Si hay que inaugurar el campeonato, primero cuenta el ranking anterior al duelo.
         previous = await self.current_champion(guild, exclude=record_id)
+        state = await asyncio.to_thread(self.champions.find_one, {'_id': guild.id})
         champion = previous
         news = None
         if victor is not None:
             victor = guild.get_member(victor.id)
         if victor is not None and not is_bot(victor):
-            if champion is None or (victor.id == challenger_id and rival.id == champion.id):
+            if champion is None:
                 champion = victor
                 await self.set_champion(guild, champion)
                 news = f'👑 ¡{display_text(champion.display_name)} es el nuevo campeón chileno!'
+            elif victor.id == champion.id:
+                news = await self._champion_defense(guild, state, champion, rival, challenger_id)
+            elif challenger_id == victor.id and rival is not None and rival.id == champion.id:
+                news, champion = await self._challenge_progress(guild, state, champion, victor)
         if champion is None:
             return None
         warning = await self.sync_champion_role(guild, champion, previous)
         return '\n'.join(filter(None, (news, warning)))
+
+    async def _champion_defense(self, guild, state, champion, rival, challenger_id):
+        """El campeón retuvo: sólo rompe la racha si el retador inició
+        el desafío y perdió (challenger_id == rival.id). Si la campeona
+        inicia y gana, no cuenta para el campeonato. Las exhibiciones
+        tampoco rompen nada. Devuelve None si no hay racha que romper.
+        """
+        streak = (state or {}).get('streak')
+        if challenger_id is None or rival is None or not streak:
+            return None
+        if challenger_id != rival.id or streak.get('challenger_id') != rival.id:
+            return None
+        await self._save_streak(guild, None)
+        return (f'🛡️ {display_text(champion.display_name)} retiene el título: '
+                f'{display_text(rival.display_name)} pierde su racha de retador.')
+
+    async def _challenge_progress(self, guild, state, champion, victor):
+        """Cuenta una victoria elegible del retador contra el campeón.
+
+        Durante la protección no se acumula. La racha es del último
+        retador que venció: una victoria de otro la sustituye. Devuelve
+        la noticia y el campeón vigente tras la pelea.
+        """
+        left = self._protection_left(state)
+        if left is not None and left > timedelta(0):
+            minutes = max(1, math.ceil(left.total_seconds() / 60))
+            return (f'🛡️ {display_text(champion.display_name)} está protegido: la victoria '
+                    f'de {display_text(victor.display_name)} no cuenta para la corona todavía; '
+                    f'podrá destronarlo en unos {minutes} minutos.', champion)
+        streak = (state or {}).get('streak')
+        if streak and streak.get('challenger_id') == victor.id:
+            wins = streak.get('wins', 0) + 1
+        else:
+            wins = 1
+        if wins >= TITLE_DEFENSES:
+            await self.set_champion(guild, victor)
+            return (f'👑 ¡{display_text(victor.display_name)} destrona a '
+                    f'{display_text(champion.display_name)} y es el nuevo campeón chileno!',
+                    victor)
+        await self._save_streak(guild, {'challenger_id': victor.id, 'wins': wins})
+        return (f'⚔️ {display_text(victor.display_name)} vence al campeón: victoria '
+                f'{wins} de {TITLE_DEFENSES}. Una más y le quita el título a '
+                f'{display_text(champion.display_name)}.', champion)
 
     async def sync_champion_role(self, guild, champion, previous=None):
         try:
@@ -630,7 +722,7 @@ class DeathBattle(commands.Cog):
 
     async def visible_in_ranking(self, ctx, key):
         if not key.startswith('user:'):
-            return True  # Los personajes no son cuentas de Discord.
+            return False  # Los personajes conservan su historial, no un puesto en el ranking.
         user_id = int(key[5:])
         if user_id == ctx.bot.user.id:
             return False
@@ -645,9 +737,10 @@ class DeathBattle(commands.Cog):
 
     @commands.command(aliases=['toppeleas'])
     async def top(self, ctx):
-        """Muestra el ranking de victorias de Death Battle sin cuentas bot."""
+        """Muestra el ranking de victorias de cuentas humanas de Discord."""
         scope = battle_scope(ctx)
         warning = None
+        champion = None
         try:
             async with self._result_locks[scope]:
                 rows = await self.ranking_rows(scope)
@@ -675,9 +768,11 @@ class DeathBattle(commands.Cog):
             return
 
         lines = []
+        crowned_key = f'user:{champion.id}' if champion else None
         for position, row in enumerate(rows, 1):
             noun = 'victoria' if row['wins'] == 1 else 'victorias'
-            badge = '👑' if position == 1 else '🔴'
+            leader = position == 1 if ctx.guild is None else row['_id'] == crowned_key
+            badge = '👑' if leader else '🔴'
             lines.append(f'{badge} {display_text(row["name"])}: {row["wins"]} {noun}')
         title = 'Campeonato · Death Battle' if ctx.guild is not None else 'Ranking de victorias · Death Battle'
         await send_ranking(ctx, title, lines)

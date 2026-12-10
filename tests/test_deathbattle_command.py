@@ -3,7 +3,7 @@ import random
 import re
 import unittest
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -146,7 +146,9 @@ class FakeChampionsCollection:
 
     Reproduce la forma de uso acordada (un documento por guild):
     - find_one({'_id': guild.id})
-    - update_one({'_id': guild.id}, {'$set': {'user_id': ...}}, upsert=True)
+    - update_one({'_id': guild.id}, {'$set': {...}}, upsert=True)
+      con campos user_id, crowned_at (datetime UTC o ausente) y streak
+      ({'challenger_id': ..., 'wins': ...} o None).
     """
 
     def __init__(self):
@@ -655,10 +657,10 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             self.record_fight(f't{number}', 'dm:7', 'user:42', 'user:77',
                               winner_name='Ernesto')
         for number in range(2):
-            self.record_fight(f'b{number}', 'dm:7', 'name:bruja', 'user:77',
+            self.record_fight(f'b{number}', 'dm:7', 'user:32', 'user:77',
                               winner_name='Bruja')
         for number in range(2):
-            self.record_fight(f'a{number}', 'dm:7', 'name:alquimista', 'user:77',
+            self.record_fight(f'a{number}', 'dm:7', 'user:31', 'user:77',
                               winner_name='Alquimista')
         for number in range(200, 209):
             self.record_fight(f's{number}', 'dm:7', f'user:{number}', 'user:77',
@@ -713,11 +715,13 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.send.assert_awaited_once()
         text = ctx.send.call_args.kwargs['embed'].description
         lines = text.splitlines()
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 1)
         friday, = [line for line in lines if 'Friday' in line]
         self.assertIn('2 victorias', friday)
         self.assertNotIn('Renombrado', text)
-        self.assertIn('Mago Lunar', text)
+        self.assertNotIn('Mago Lunar', text)
+        self.bot.fetch_user.assert_awaited_once_with(123)
+        self.assertIn('c', self.history.documents)
 
     async def test_toppeleas_aisla_por_scope(self):
         self.record_fight('g0', 'guild:99', 'user:42', 'user:123', winner_name='Ernesto')
@@ -748,7 +752,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotRegex(text, r'\d+\s+victoria')
 
     async def test_toppeleas_escapa_nombres(self):
-        self.record_fight('a', 'dm:7', 'name:mago **lunar**', 'user:42',
+        self.record_fight('a', 'dm:7', 'user:123', 'user:42',
                           winner_name='Mago **Lunar**')
 
         ctx = await self.context('y toppeleas')
@@ -796,8 +800,8 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         # Campeona fijada primero aunque others tengan más victorias.
         self.assertIn('👑', lines[0])
         self.assertIn('Martina', lines[0])
-        self.assertEqual([line for line in lines if 'Bruja' in line], [lines[1]])
-        self.assertEqual([line for line in lines if 'Ernesto' in line], [lines[2]])
+        self.assertEqual(len(lines), 2)
+        self.assertIn('Ernesto', lines[1])
         # Comportamiento no duplicado: una sola corona y una sola fila por campeona.
         self.assertEqual(sum('👑' in line for line in lines), 1)
         self.assertEqual(sum('Martina' in line for line in lines), 1)
@@ -841,9 +845,9 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Ernesto', lines[0])
         self.assertEqual(sum('👑' in line for line in lines), 1)
         # Los demás quedan ordenados por victorias, sin repetir al campeón.
-        self.assertIn('Bruja', lines[1])
+        self.assertNotIn('Bruja', '\n'.join(lines))
         self.assertNotIn('Botardo', '\n'.join(lines))
-        self.assertIn('Partido', lines[2])
+        self.assertIn('Partido', lines[1])
         self.assertEqual(sum('Ernesto' in line for line in lines), 1)
         # El título derivado también recibe el rol exacto.
         role = guild.champion_role()
@@ -864,6 +868,12 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('No hay participantes', self.sent_text(ctx))
         self.assertNotIn('embed', ctx.send.call_args.kwargs)
 
+    async def test_top_no_corona_a_un_exmiembro_si_el_titulo_esta_vacante(self):
+        self.record_fight('a', 'guild:99', 'user:777', 'user:42', winner_name='Exmiembro')
+        ctx = await self.run_top(self.guild(), fake_member(42, 'Ernesto'))
+        self.assertEqual(ctx.send.call_args.kwargs['embed'].description, '🔴 Exmiembro: 1 victoria')
+        self.assertEqual(self.champions.updates, [])
+
     async def test_primer_ganador_humano_sin_historial_se_corona(self):
         ernesto = fake_member(42, 'Ernesto')
         martina = fake_member(123, 'Martina')
@@ -872,9 +882,14 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx, posters = await self.fight_with_posters(mentions=[martina],
                                                      guild=guild, author=ernesto)
 
-        self.assertEqual(self.champions.documents[99], {'user_id': 42})
-        self.assertIn(({'_id': 99}, {'$set': {'user_id': 42}}, True),
-                      self.champions.updates)
+        self.assertEqual(self.champions.documents[99]['user_id'], 42)
+        self.assertIn('crowned_at', self.champions.documents[99])
+        self.assertIsNone(self.champions.documents[99]['streak'])
+        filter, update, upsert = self.champions.updates[0]
+        self.assertEqual(filter, {'_id': 99})
+        self.assertEqual(update['$set']['user_id'], 42)
+        self.assertIn('crowned_at', update['$set'])
+        self.assertTrue(upsert)
         role = guild.champion_role()
         self.assertEqual(role.name, CHAMPION_ROLE_NAME)
         self.assertEqual([name for name, _ in guild.created_roles], [CHAMPION_ROLE_NAME])
@@ -897,7 +912,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx, posters = await self.fight_with_posters(mentions=[martina],
                                                      turns=martina_wins, guild=guild,
                                                      author=ernesto, message_id=505)
-        self.assertEqual(self.champions.documents[99], {'user_id': 42})
+        self.assertEqual(self.champions.documents[99]['user_id'], 42)
         self.assert_given_role(ernesto, guild.champion_role())
         # La consulta del campeonato excluye por _id la pelea recién insertada.
         matches = [stage['$match'] for pipeline in self.history.aggregations
@@ -912,17 +927,26 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         role = FakeRole(CHAMPION_ROLE_NAME)
         guild.roles.append(role)
         role.members.append(martina)
-        # La campeona tiene más victorias históricas: aun así, el retador destrona.
+        # La campeona tiene más victorias históricas: aun así, el retador
+        # necesita dos desafíos ganados para destronar.
         for i in range(3):
             self.record_fight(f'm{i}', 'guild:99', 'user:123', f'user:{900 + i}',
                               winner_name='Martina')
 
+        # Primera victoria: abre la racha sin destronar.
         ctx, posters = await self.fight_with_posters(mentions=[martina],
                                                      guild=guild, author=ernesto)
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+        self.assertEqual(role.members, [martina])
 
-        self.assertEqual(self.champions.documents[99], {'user_id': 42})
-        self.assertEqual(self.champions.updates,
-                         [({'_id': 99}, {'$set': {'user_id': 42}}, True)])
+        # Segunda victoria consecutiva del mismo retador: destrona.
+        ctx, posters = await self.fight_with_posters(mentions=[martina],
+                                                     guild=guild, author=ernesto,
+                                                     message_id=507)
+        self.assertEqual(self.champions.documents[99]['user_id'], 42)
+        self.assertIsNone(self.champions.documents[99]['streak'])
         self.assert_revoked_role(martina, role)
         self.assert_given_role(ernesto, role)
         # El rol queda en manos de un solo miembro: el nuevo campeón.
@@ -966,7 +990,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.champions.documents, {})
         self.assertEqual(self.champions.updates, [])
 
-    async def test_revancha_destrona_a_quien_pulsa_si_vence_al_campeon(self):
+    async def test_revancha_del_retador_suma_primera_victoria_sin_destronar(self):
         ernesto = fake_member(42, 'Ernesto')
         martina = fake_member(123, 'Martina')
         guild = self.guild(members=[ernesto, martina])
@@ -980,21 +1004,22 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx, posters = await self.fight_with_posters(mentions=[martina],
                                                      turns=martina_wins, guild=guild,
                                                      author=ernesto)
-        self.assertEqual(self.champions.documents[99], {'user_id': 123})
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
+        self.assertIsNone(self.champions.documents[99].get('streak'))
 
-        # Revancha: quien pulsa (Ernesto) es el retador; ahora gana y destrona.
+        # Revancha: quien pulsa (Ernesto) es el retador; su victoria cuenta
+        # como primera de las dos que necesita, pero aún no destrona.
         view, button = self.rematch_button(posters[0])
         interaction = SimpleNamespace(user=ernesto, message=posters[0], response=AsyncMock(),
                                       followup=SimpleNamespace(send=AsyncMock()))
         with self.fight_patches():
             await button.callback(interaction)
 
-        self.assertEqual(self.champions.documents[99], {'user_id': 42})
-        self.assertIn(({'_id': 99}, {'$set': {'user_id': 42}}, True),
-                      self.champions.updates)
-        self.assert_revoked_role(martina, role)
-        self.assert_given_role(ernesto, role)
-        self.assertEqual(role.members, [ernesto])
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+        self.assertEqual(role.members, [martina])
+        ernesto.add_roles.assert_not_awaited()
 
     async def test_revancha_de_exhibicion_no_valida_el_titulo(self):
         ernesto = fake_member(42, 'Ernesto')
@@ -1023,6 +1048,197 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.champions.updates, [])
         leo.add_roles.assert_not_awaited()
 
+    async def challenge(self, guild, *, author, rival, winner=0, message_id):
+        """Duelo elegible `author` vs `rival` en el guild; gana el lado `winner`."""
+        turns = [Turn(winner, (40, 0) if winner == 0 else (0, 40), 40, '{a} golpea a {d}')]
+        _, posters = await self.fight_with_posters(args=f'<@{rival.id}>', mentions=[rival],
+                                                    turns=turns, guild=guild, author=author,
+                                                    message_id=message_id)
+        return self.closing_embed(posters[0]).description
+
+    async def test_titular_sin_timestamp_no_tiene_cooldown_pero_exige_dos_victorias(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        # Titular restaurado de datos antiguos: sin marca de coronación.
+        self.champions.documents[99] = {'user_id': 42}
+
+        # Primera victoria del retador: racha, sin destronar.
+        text = await self.challenge(guild, author=martina, rival=ernesto, winner=0, message_id=501)
+        self.assertEqual(self.champions.documents[99]['user_id'], 42)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 123, 'wins': 1})
+        self.assertIn('victoria 1 de 2', text)
+        self.assertNotIn('nuevo campeón', text)
+
+        # Segunda victoria consecutiva del mismo retador: destrona.
+        text = await self.challenge(guild, author=martina, rival=ernesto, winner=0, message_id=502)
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
+        self.assertIn('nuevo campeón chileno', text)
+        self.assertIsNone(self.champions.documents[99]['streak'])
+        self.assertIn('crowned_at', self.champions.documents[99])
+
+    async def test_proteccion_de_una_hora_no_acumula_racha(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        with patch('cogs.deathbattle.datetime', wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+
+            # Ernesto toma el título vacante: la protección nace con él.
+            await self.challenge(guild, author=ernesto, rival=martina, winner=0, message_id=500)
+            self.assertEqual(self.champions.documents[99]['user_id'], 42)
+
+            # Desafío inmediato: queda exactamente una hora de protección y
+            # el aviso la redondea hacia arriba sin anunciar 61 minutos.
+            text = await self.challenge(guild, author=martina, rival=ernesto,
+                                        winner=0, message_id=501)
+            self.assertEqual(self.champions.documents[99]['user_id'], 42)
+            self.assertIsNone(self.champions.documents[99].get('streak'))
+            self.assertIn('protegido', text)
+            self.assertIn('no cuenta para la corona', text)
+            self.assertIn('60 minutos', text)
+            self.assertNotIn('61 minutos', text)
+
+            # A los 30 minutos Martina vuelve a ganar: sigue protegida.
+            clock.now.return_value += timedelta(minutes=30)
+            text = await self.challenge(guild, author=martina, rival=ernesto,
+                                        winner=0, message_id=502)
+            self.assertEqual(self.champions.documents[99]['user_id'], 42)
+            self.assertIsNone(self.champions.documents[99].get('streak'))
+            self.assertIn('30 minutos', text)
+
+            # Tras la hora, la primera victoria sí abre la racha.
+            clock.now.return_value += timedelta(minutes=31)
+            text = await self.challenge(guild, author=martina, rival=ernesto,
+                                        winner=0, message_id=503)
+            self.assertEqual(self.champions.documents[99]['streak'],
+                             {'challenger_id': 123, 'wins': 1})
+            self.assertIn('victoria 1 de 2', text)
+
+    async def test_derrota_del_retador_rompe_su_racha(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        leo = fake_member(456, 'Leo')
+        guild = self.guild(members=[ernesto, martina, leo])
+        self.champions.documents[99] = {'user_id': 123}
+
+        # Victoria 1 del retador.
+        await self.challenge(guild, author=ernesto, rival=martina, winner=0, message_id=501)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+
+        # Exhibición donde la campeona vence: no rompe la racha.
+        turns = [Turn(1, (0, 40), 40, '{a} golpea a {d}')]
+        await self.fight_with_posters(args='<@42> <@123>', mentions=[ernesto, martina],
+                                      turns=turns, guild=guild, author=leo, message_id=502)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+
+        # Derrota del retador en desafío elegible: la racha se rompe.
+        text = await self.challenge(guild, author=ernesto, rival=martina, winner=1, message_id=503)
+        self.assertIsNone(self.champions.documents[99]['streak'])
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
+        self.assertIn('retiene el título', text)
+        self.assertIn('pierde su racha', text)
+
+    async def test_campeon_que_inicia_y_vence_no_rompe_la_racha_del_retador(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        self.champions.documents[99] = {'user_id': 123}
+
+        # Ernesto abre su racha de retador contra la campeona.
+        await self.challenge(guild, author=ernesto, rival=martina, winner=0, message_id=501)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+
+        # La campeona inicia el duelo y gana: como no lo inició el retador,
+        # la victoria no rompe la racha de Ernesto.
+        text = await self.challenge(guild, author=martina, rival=ernesto, winner=0, message_id=502)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
+        self.assertNotIn('pierde su racha', text)
+
+    async def test_victoria_de_otro_retador_sustituye_la_racha(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        leo = fake_member(456, 'Leo')
+        guild = self.guild(members=[ernesto, martina, leo])
+        self.champions.documents[99] = {'user_id': 123}
+
+        await self.challenge(guild, author=ernesto, rival=martina, winner=0, message_id=501)
+        # Leo también vence a la campeona: su racha sustituye a la de Ernesto.
+        await self.challenge(guild, author=leo, rival=martina, winner=0, message_id=502)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 456, 'wins': 1})
+        # Ernesto vuelve a vencer: no hereda la racha de Leo, empieza de 1.
+        text = await self.challenge(guild, author=ernesto, rival=martina, winner=0, message_id=503)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+        self.assertIn('victoria 1 de 2', text)
+        # La segunda consecutiva del mismo retador destrona.
+        await self.challenge(guild, author=ernesto, rival=martina, winner=0, message_id=504)
+        self.assertEqual(self.champions.documents[99]['user_id'], 42)
+
+    async def test_revancha_iniciada_por_el_retador_cuenta_como_segunda_victoria(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        self.champions.documents[99] = {'user_id': 123}
+
+        # Primera victoria del retador por el comando.
+        ctx, posters = await self.fight_with_posters(mentions=[martina], guild=guild,
+                                                     author=ernesto, message_id=501)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+
+        # Revancha pulsada por el propio retador: segunda victoria y destrona.
+        _, button = self.rematch_button(posters[0])
+        interaction = SimpleNamespace(user=ernesto, message=posters[0], response=AsyncMock(),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches():
+            await button.callback(interaction)
+        self.assertEqual(self.champions.documents[99]['user_id'], 42)
+        self.assertIsNone(self.champions.documents[99]['streak'])
+
+    async def test_revancha_iniciada_por_el_campeon_no_cuenta_para_el_retador(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        guild = self.guild(members=[ernesto, martina])
+        self.champions.documents[99] = {'user_id': 123}
+
+        ctx, posters = await self.fight_with_posters(mentions=[martina], guild=guild,
+                                                     author=ernesto, message_id=501)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+
+        # La campeona pulsa la revancha y pierde: no es un desafío iniciado
+        # por el retador, así que no destrona ni sustituye la racha.
+        _, button = self.rematch_button(posters[0])
+        interaction = SimpleNamespace(user=martina, message=posters[0], response=AsyncMock(),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        with self.fight_patches():
+            await button.callback(interaction)
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
+        self.assertEqual(self.champions.documents[99]['streak'],
+                         {'challenger_id': 42, 'wins': 1})
+
+    async def test_exhibicion_del_retador_contra_el_campeon_no_cuenta(self):
+        ernesto = fake_member(42, 'Ernesto')
+        martina = fake_member(123, 'Martina')
+        leo = fake_member(456, 'Leo')
+        guild = self.guild(members=[ernesto, martina, leo])
+        self.champions.documents[99] = {'user_id': 123}
+
+        # Exhibición convocada por un tercero: Ernesto vence a la campeona,
+        # pero no es un desafío elegible: no abre racha.
+        await self.fight_with_posters(args='<@123> <@42>', mentions=[martina, ernesto],
+                                      guild=guild, author=leo, message_id=501)
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
+        self.assertIsNone(self.champions.documents[99].get('streak'))
+
     async def test_error_de_discord_conserva_historial_y_top_recupera_el_rol(self):
         ernesto = fake_member(42, 'Ernesto')
         martina = fake_member(123, 'Martina')
@@ -1034,13 +1250,16 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         # Discord rechaza asignar el rol a la nueva campeona.
         martina.add_roles.side_effect = discord.HTTPException(Mock(status=403), 'sin permisos')
 
-        # Martina destrona a Ernesto: el título queda registrado y el
-        # historial se conserva aunque el rol no se pueda asignar.
-        ctx, posters = await self.fight_with_posters(args='<@42>', mentions=[ernesto],
-                                                     guild=guild, author=martina,
-                                                     message_id=506)
-        self.assertEqual(self.champions.documents[99], {'user_id': 123})
+        # Martina acumula sus dos victorias de retadora y destrona a Ernesto:
+        # el título queda registrado y el historial se conserva aunque el
+        # rol no se pueda asignar.
+        for message_id in (506, 507):
+            ctx, posters = await self.fight_with_posters(args='<@42>', mentions=[ernesto],
+                                                         guild=guild, author=martina,
+                                                         message_id=message_id)
+        self.assertEqual(self.champions.documents[99]['user_id'], 123)
         self.assertIn(506, self.history.documents)
+        self.assertIn(507, self.history.documents)
 
         # `y top` recupera el rol para la campeona registrada.
         martina.add_roles.side_effect = _grant(martina)
@@ -1111,6 +1330,30 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(embed.thumbnail.url, member.display_avatar.url)
                 self.assertIn(member.display_name, embed.description)
                 self.assertEqual(next(f.value for f in embed.fields if f.name == 'XP total'), xp)
+
+    async def test_lvl_solo_marca_al_titular_del_servidor_consultado(self):
+        self.champions.documents[99] = {'user_id': 123}
+        self.champions.documents[100] = {'user_id': 42}
+        martina = fake_member(123, 'Martina')
+        badge = '👑 Campeón chileno'
+        text = await self.level_text('<@123>', 99, [martina], command='lvl')
+        self.assertIn(badge, text)
+        self.assertIn('Nivel 1 · Aspirante', text)
+        self.assertNotIn(badge, await self.level_text(guild_id=99))
+        self.assertIn(badge, await self.level_text(guild_id=100))
+        self.assertNotIn(badge, await self.level_text('<@123>', 100, [martina]))
+        self.assertNotIn(badge, await self.level_text(guild_id=101))
+        self.champions.queries.clear()
+        self.assertNotIn(badge, await self.level_text(guild_id=None))
+        self.assertEqual(self.champions.queries, [])
+        self.assertEqual(self.champions.updates, [])
+
+    async def test_lvl_conserva_el_nivel_si_no_puede_verificar_la_insignia(self):
+        self.champions.find_one = Mock(side_effect=PyMongoError('sin conexión'))
+        with self.assertLogs('cogs.deathbattle', level='ERROR'):
+            text = await self.level_text()
+        self.assertIn('Nivel 1 · Aspirante', text)
+        self.assertNotIn('👑', text)
 
     async def test_firma_desbloquea_el_segundo_nombre_al_llegar_a_50_en_ese_scope(self):
         guild = self.guild()
