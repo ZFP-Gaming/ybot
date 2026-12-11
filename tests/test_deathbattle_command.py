@@ -1344,6 +1344,22 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(member.display_name, embed.description)
                 self.assertEqual(next(f.value for f in embed.fields if f.name == 'XP total'), xp)
 
+    async def test_lvl_muestra_la_clase_del_usuario_en_ese_contexto(self):
+        profiles = {'guild:99:user:123': {'class': 'Mecánico'}, 'dm:7:user:42': {'class': 'Otaku'}}
+        self.signatures.find_one.side_effect = lambda query: profiles.get(query['_id'])
+        martina = fake_member(123, 'Martina')
+        self.assertIn('Clase: Mecánico', await self.level_text('<@123>', 99, [martina], command='lvl'))
+        self.assertIn('Clase: Sin clase', await self.level_text(guild_id=99))
+        self.assertIn('Clase: Otaku', await self.level_text(guild_id=None))
+        self.signatures.update_one.assert_not_called()
+
+    async def test_lvl_conserva_la_tarjeta_si_falla_la_lectura_de_clase(self):
+        self.signatures.find_one.side_effect = PyMongoError('sin conexión')
+        with self.assertLogs('cogs.deathbattle', level='ERROR'):
+            text = await self.level_text()
+        self.assertIn('Clase: No disponible', text)
+        self.assertIn('Nivel 1 · Aspirante', text)
+
     async def test_lvl_solo_marca_al_titular_del_servidor_consultado(self):
         self.champions.documents[99] = {'user_id': 123}
         self.champions.documents[100] = {'user_id': 42}

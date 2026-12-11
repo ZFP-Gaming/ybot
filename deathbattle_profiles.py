@@ -25,6 +25,9 @@ BATTLE_CLASSES = {
     'Votante de Izquierda': ('Redistribución del combo', 'Asamblea para aprobar el golpe', 'Puñetazo con firma colectiva'),
     'Psicólogo': ('Silencio hasta que hables primero', 'Rebote de «¿y tú qué crees?»', 'Cierre de sesión en el clímax'),
     'Maestro Pokemon': ('Salpicadura con fe', 'Poké Ball al árbitro', 'Ataque rápido con lag'),
+    'Mecánico': ('Llave de diez fantasma', 'Presupuesto sin IVA', 'Combo del «venía así, jefe»'),
+    'Viejo loco': ('Diario del 87 enrollado', 'Guate del día del níspero', 'Historia sin fin de la micro antigua'),
+    'Terraplanista': ('Frisbi terráqueo', 'Empujón al borde del mapa', 'PowerPoint de 400 láminas'),
     AKATSUKI_CLASS: ('Tsukuyomi', 'Amaterasu', 'Yasaka no Magatama'),
 }
 

@@ -24,7 +24,7 @@ Con al menos un CV, `y clase` ofrece **tres clases al azar** del catálogo dispo
 
 La clase aparece en la cartelera y añade tres ataques propios a los comunes. No modifica el daño, las esquivas, la XP, las probabilidades de ganar ni tus movimientos personales.
 
-Además de Guerrero, Arquero, Huaso, Mago y Ninja, puedes ser **Boxeador, Sniper, Policía o Sacerdote**. Si prefieres el humor, el catálogo incluye **Mitero**, **Pizzero**, **Cajero de Mc Donald's**, **Joven promesa ya no tan joven**, **Tulamancer**, **Adulto Rata**, **Enano**, **Otaku**, **Votante de Derecha**, **Votante de Izquierda**, **Psicólogo** y **Maestro Pokemon**. Los nombres con espacios no necesitan comillas: `y clase @Martina Joven promesa ya no tan joven`.
+Además de Guerrero, Arquero, Huaso, Mago y Ninja, puedes ser **Boxeador, Sniper, Policía o Sacerdote**. Si prefieres el humor, el catálogo incluye **Mitero**, **Pizzero**, **Cajero de Mc Donald's**, **Joven promesa ya no tan joven**, **Tulamancer**, **Adulto Rata**, **Enano**, **Otaku**, **Votante de Derecha**, **Votante de Izquierda**, **Psicólogo**, **Maestro Pokemon**, **Mecánico**, **Viejo loco** y **Terraplanista**. Los nombres con espacios no necesitan comillas: `y clase @Martina Viejo loco`.
 
 Guerrero y Arquero usan técnicas de *World of Warcraft*: **Golpe mortal**, **Torbellino** y **Ejecutar** para Guerrero; **Disparo Arcano**, **Multidisparo** y **Disparo explosivo** para Arquero. Ninja usa tres técnicas del equipo 7 de *Naruto*: **Rasenshuriken** de Naruto, **Raikiri** de Kakashi y **Ōkashō** (golpe de la flor de cerezo) de Sakura.
 
@@ -55,6 +55,8 @@ Ambos rankings muestran diez puestos por página. Si hay más, usa **Primera**, 
 Cada victoria anunciada por KO o huida se guarda con su fecha, ganador y perdedor en la colección `bot.deathbattle_history` de MongoDB. Las estadísticas abarcan los canales del mismo servidor; en mensajes privados solo cuentan las peleas de esa conversación. No se incluyen peleas anteriores a la incorporación del historial ni combates interrumpidos antes del resultado.
 
 ### Experiencia y niveles
+
+El campo **Clase** de la tarjeta muestra la clase equipada en ese servidor o conversación privada. Si el usuario no tiene una asignada, muestra **Sin clase**.
 
 Usa `y nivel` o `y lvl` para ver tu tarjeta de nivel y cuánto te falta para subir. Para ver la de otra persona, escribe `y lvl @juanito` y selecciona su mención en Discord. La tarjeta del titular del servidor también muestra **👑 Campeón chileno**, junto a su título de nivel. Si desafías a otra persona, quien gane recibe **100 XP**, tanto por KO como por huida. Solo dan XP las primeras tres victorias contra el mismo rival por día UTC. Los duelos con bots, personajes o dos terceros no dan XP; siguen contando para `y winrate` y, si gana una cuenta humana, para sus victorias en `y top`.
 

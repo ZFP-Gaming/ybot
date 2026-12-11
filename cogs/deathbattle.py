@@ -601,12 +601,20 @@ class DeathBattle(commands.Cog):
                 return
         else:
             member = ctx.author
+        scope = battle_scope(ctx)
         try:
-            estado = await self.player_progress(battle_scope(ctx), member.id)
+            estado = await self.player_progress(scope, member.id)
         except PyMongoError:
             logger.exception('Error al consultar la XP de Death Battle')
             await ctx.send('No pude consultar el historial. Intenta de nuevo más tarde.')
             return
+        try:
+            key = signature_key(scope, member.id)
+            profile = await asyncio.to_thread(self.signatures.find_one, {'_id': key})
+            class_label = equipped_class(member.id, (profile or {}).get('class')) or 'Sin clase'
+        except PyMongoError:
+            logger.exception('No pude consultar la clase de %s', member.id)
+            class_label = 'No disponible'
         champion = None
         if ctx.guild is not None:
             # La tarjeta solo lee al titular; no cubre vacantes ni modifica roles.
@@ -614,7 +622,8 @@ class DeathBattle(commands.Cog):
                 champion = await asyncio.to_thread(self.champions.find_one, {'_id': ctx.guild.id})
             except PyMongoError:
                 logger.exception('No pude verificar la insignia de campeón en %s', ctx.guild.id)
-        embed = level_embed(member, estado, is_champion=champion is not None and champion['user_id'] == member.id)
+        embed = level_embed(member, estado, class_label=class_label,
+                            is_champion=champion is not None and champion['user_id'] == member.id)
         await ctx.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(usage='[@usuario o "personaje"]')
