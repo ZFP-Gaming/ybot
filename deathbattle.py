@@ -12,6 +12,7 @@ Cada turno expone:
 """
 
 import random
+import secrets
 
 MAX_HP = 100
 _COUNTER_BONUS = 4
@@ -78,6 +79,7 @@ class Turn:
     """Un turno de combate."""
 
     __slots__ = ("attacker", "hp", "damage", "_text", "defender_fled")
+    _COUNTER_PREFIX = "¡Contraataque! "
 
     def __init__(self, attacker, hp, damage, text, *, defender_fled=False):
         self.attacker = attacker
@@ -86,10 +88,27 @@ class Turn:
         self._text = text
         self.defender_fled = defender_fled
 
-    def narrate(self, names):
-        """Devuelve una frase breve en español con nombres, acción y daño."""
+    def narrate(self, names, class_moves=()):
+        """Devuelve una frase breve en español con nombres, acción y daño.
+
+        class_moves: hasta tres nombres de ataques propios de la clase del
+        atacante. Se suman equiprobablemente al pool ofensivo común con un
+        sorteo cosmético (secrets, independiente del rng de simulación):
+        con probabilidad len(class_moves)/(len(_ACTIONS)+len(class_moves))
+        la acción base se reemplaza por '{a} usa {move} contra {d}'.
+        Contraataque, daño, huida y esquivas se preservan tal cual.
+        Sin class_moves (o en esquiva) no hay sorteo y el texto es el original.
+        """
         a, d = names[self.attacker], names[1 - self.attacker]
-        base = self._text.format(a=a, d=d)
+        base = None
+        if class_moves and self.damage > 0:
+            k = secrets.randbelow(len(_ACTIONS) + len(class_moves))
+            if k < len(class_moves):
+                prefix = self._COUNTER_PREFIX if self._text.startswith(
+                    self._COUNTER_PREFIX) else ""
+                base = f"{prefix}{a} usa {class_moves[k]} contra {d}"
+        if base is None:
+            base = self._text.format(a=a, d=d)
         if self.damage == 0:
             return base + " (sin daño)"
         hit = "{} ({} pv de daño)".format(base, self.damage)

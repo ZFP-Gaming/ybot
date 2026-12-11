@@ -5,7 +5,7 @@ import random
 import unittest
 from unittest.mock import Mock, patch
 
-from deathbattle import MAX_HP, _ACTIONS, _DODGES, simulate_battle
+from deathbattle import MAX_HP, _ACTIONS, _DODGES, Turn, simulate_battle
 
 
 class TestCatalogo(unittest.TestCase):
@@ -146,6 +146,70 @@ class TestInvariantes(unittest.TestCase):
         b = self._run(99)
         self.assertEqual([t.hp for t in a], [t.hp for t in b])
         self.assertEqual([t.damage for t in a], [t.damage for t in b])
+
+
+class TestNarrateClassMoves(unittest.TestCase):
+    """Turn.narrate(names, class_moves=()): pool ofensivo ampliado.
+
+    Sorteo cosmético (secrets), independiente del rng de simulación.
+    """
+
+    NAMES = ("Aldric", "Vex")
+    MOVES = ("Bola de Fuego", "Tormenta de Rayos", "Lanza de Hielo")
+
+    def _turn(self, **kwargs):
+        kwargs.setdefault("attacker", 0)
+        kwargs.setdefault("hp", (100, 88))
+        kwargs.setdefault("damage", 12)
+        kwargs.setdefault("text", "{a} lanza un rayo arcano contra {d}")
+        return Turn(**kwargs)
+
+    def test_seleccion_y_frontera_del_sorteo(self):
+        # k < len(moves) elige class_moves[k]; k == len(moves) deja texto base.
+        turn = self._turn()
+        for k, esperado in [
+            (0, "Aldric usa Bola de Fuego contra Vex (12 pv de daño)"),
+            (len(self.MOVES) - 1,
+             "Aldric usa Lanza de Hielo contra Vex (12 pv de daño)"),
+            (len(self.MOVES),
+             "Aldric lanza un rayo arcano contra Vex (12 pv de daño)"),
+        ]:
+            with self.subTest(k=k), patch("deathbattle.secrets.randbelow",
+                                          return_value=k):
+                self.assertEqual(turn.narrate(self.NAMES, self.MOVES), esperado)
+
+    def test_sin_class_moves_o_sin_dano_no_hay_sorteo(self):
+        with patch("deathbattle.secrets.randbelow",
+                   side_effect=AssertionError("no debe sortearse")):
+            self.assertEqual(
+                self._turn().narrate(self.NAMES),
+                "Aldric lanza un rayo arcano contra Vex (12 pv de daño)")
+            self.assertEqual(
+                self._turn(text="{a} lanza un rayo arcano, pero {d} lo esquiva ágilmente",
+                           damage=0).narrate(self.NAMES, self.MOVES),
+                "Aldric lanza un rayo arcano, pero Vex lo esquiva ágilmente (sin daño)")
+
+    def test_contraataque_y_huida_preservados_con_class_move(self):
+        turn = self._turn(
+            text="¡Contraataque! {a} golpea a {d} con su espada rúnica",
+            hp=(100, 9), defender_fled=True)
+        with patch("deathbattle.secrets.randbelow", return_value=1):
+            self.assertEqual(
+                turn.narrate(self.NAMES, self.MOVES),
+                "¡Contraataque! Aldric usa Tormenta de Rayos contra Vex"
+                " (12 pv de daño). ¡Vex huye de la arena!")
+
+    def test_simulacion_intercalando_narrate_no_se_altera(self):
+        for seed in range(20):
+            rng = random.Random(seed)
+            with patch("deathbattle.secrets.randbelow", return_value=0):
+                for t in simulate_battle(rng):
+                    antes = (t.hp, t.damage)
+                    frase = t.narrate(self.NAMES, self.MOVES)
+                    self.assertEqual((t.hp, t.damage), antes)
+                    self.assertIn(self.NAMES[t.attacker], frase)
+                    self.assertIn(str(t.damage) if t.damage else "sin daño",
+                                 frase)
 
 
 class TestCalibracion(unittest.TestCase):

@@ -18,6 +18,12 @@ Cada rival puede esquivar una vez por pelea. Cada esquiva tiene un 50 % de proba
 
 Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. Si tu rival se quita las pesas de los tobillos, no esperes a que toquen el suelo.
 
+**📄 Currículum Vitae:** cada victoria de un usuario tiene un **5 %** de probabilidad de añadir un CV a su inventario. Cuentan también las revanchas, exhibiciones y victorias contra bots o personajes, aunque no den XP. Los CV se acumulan por servidor o conversación privada. Consulta tu saldo con `y inventario` o `y clase`.
+
+Con al menos un CV, `y clase` ofrece **tres clases al azar** entre Guerrero, Arquero, Huaso y Mago. Si ya tienes clase, verás tres alternativas distintas de la tuya y un cuarto botón para **conservarla**. Confirmar cualquier opción gasta un CV; abrir el selector o dejar que caduque no gasta nada ni cambia la oferta. Solo la cuenta administradora autorizada puede asignar una clase directamente en el servidor: `y clase @Martina Huaso`.
+
+La clase aparece en la cartelera y añade tres ataques propios a los comunes. No modifica el daño, las esquivas, la XP, las probabilidades de ganar ni tus movimientos personales.
+
 **Signature moves:** escribe `y personalizar` y pulsa **Editar movimientos** para ponerle nombre a tu técnica en un formulario de Discord. Puedes volver a abrirlo para cambiarla. Tienes un movimiento desde el nivel 1; al llegar al nivel 50 en ese servidor o conversación privada puedes añadir un segundo. En cada pelea, tu primer golpe acertado lleva el nombre de uno de tus movimientos, elegido al azar si tienes dos. No cambia el daño ni la XP.
 
 Al terminar, el **cara a cara** muestra cuántas victorias lleva cada rival contra el otro, incluida la pelea que acaba de terminar. Por ejemplo: si Martina iba perdiendo 1–2 y gana, el marcador queda 2–2. Cuenta también las peleas anteriores que ya estén en el historial del mismo servidor (o de esa conversación privada).

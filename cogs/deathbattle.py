@@ -13,8 +13,10 @@ from discord.ext import commands
 from pymongo.errors import PyMongoError
 
 from battle_card import render_battle_card
+from class_picker import ClassPicker
 from deathbattle import MAX_HP, simulate_battle
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
+from deathbattle_profiles import BATTLE_CLASSES, battle_scope, class_offer, signature_key
 from leaderboard import send_ranking
 from level_card import level_embed
 from signature_editor import SignatureEditor
@@ -23,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 REMATCH_TIMEOUT = 300
 SECOND_SIGNATURE_LEVEL = 50
+CLASS_ADMIN_ID = 134686670535524352
 CHAMPION_ROLE = '🇨🇱 campeón chileno'
 CHAMPION_PROTECTION = timedelta(hours=1)  # El titular no acumula rachas en su contra.
 TITLE_DEFENSES = 2  # Desafíos elegibles consecutivos que un retador debe ganar.
@@ -33,16 +36,8 @@ VICTORY_EMOJIS = {
 USER_MENTION = re.compile(r'<@!?(\d+)>')
 
 
-def battle_scope(ctx):
-    return f'guild:{ctx.guild.id}' if ctx.guild is not None else f'dm:{ctx.channel.id}'
-
-
 def fighter_key(name, member):
     return f'user:{member.id}' if member is not None else f'name:{name.casefold()}'
-
-
-def signature_key(scope, user_id):
-    return f'{scope}:user:{user_id}'
 
 
 def display_text(name):
@@ -268,10 +263,63 @@ class DeathBattle(commands.Cog):
 
         hint = ('Puedes nombrar dos movimientos.' if slots == 2 else
                 f'Puedes nombrar un movimiento. El segundo se desbloquea en el nivel {SECOND_SIGNATURE_LEVEL}.')
-        names = profile['moves'] if profile else []
+        names = (profile or {}).get('moves', [])
         await ctx.send(hint, view=SignatureEditor(user_id, names, slots, save))
 
-    async def fight_signatures(self, scope, members):
+    @commands.command(aliases=['elegir'], usage='[@usuario clase]')
+    async def clase(self, ctx, *, opcion=''):
+        """Usa un Currículum Vitae para elegir una clase de Death Battle."""
+        try:
+            if opcion.strip():
+                await self.assign_class(ctx, opcion)
+                return
+            key = signature_key(battle_scope(ctx), ctx.author.id)
+            profile = await asyncio.to_thread(self.signatures.find_one, {'_id': key}) or {}
+        except PyMongoError:
+            logger.exception('Error al consultar o guardar la clase')
+            await ctx.send('No pude consultar o guardar tu clase. Intenta de nuevo más tarde.')
+            return
+        current = profile.get('class')
+        cv = profile.get('cv', 0)
+        summary = f'Tu clase: **{current or "ninguna"}**. 📄 Currículum Vitae en tu inventario: **{cv}**.'
+        if cv < 1:
+            await ctx.send(f'{summary}\nCada victoria tiene un 5 % de probabilidad de darte un CV.')
+            return
+        revision = profile.get('class_revision')
+        options = class_offer(key, revision, current)
+
+        async def redeem(name):
+            if name not in options and not (current and name == current):
+                return False
+            # Saldo, vigencia y nueva clase se confirman en una sola escritura.
+            outcome = await asyncio.to_thread(
+                self.signatures.update_one, {'_id': key, 'cv': {'$gte': 1}, 'class_revision': revision},
+                {'$inc': {'cv': -1, 'class_revision': 1}, '$set': {'class': name}})
+            return outcome.modified_count == 1
+
+        moves = '\n'.join(f'**{name}**: {", ".join(BATTLE_CLASSES[name])}' for name in options)
+        hint = ' También cuesta 1 CV conservar tu clase actual.' if current else ''
+        view = ClassPicker(ctx.author.id, options, current, redeem)
+        view.message = await ctx.send(f'{summary}\n{moves}\nElige una opción para gastar **1 CV**.{hint}', view=view)
+
+    async def assign_class(self, ctx, option):
+        if ctx.guild is None or ctx.author.id != CLASS_ADMIN_ID:
+            await ctx.send(f'Solo el administrador autorizado puede asignar clases. Usa `{ctx.prefix}clase` con un CV.')
+            return
+        target_arg, _, class_arg = option.strip().partition(' ')
+        mention = USER_MENTION.fullmatch(target_arg)
+        target = ctx.guild.get_member(int(mention[1])) if mention else None
+        name = next((n for n in BATTLE_CLASSES if n.casefold() == class_arg.strip().casefold()), None)
+        if not target or is_bot(target) or not name:
+            await ctx.send(f'Usa `{ctx.prefix}clase @usuario Huaso` con una cuenta humana. '
+                           f'Clases: {", ".join(BATTLE_CLASSES)}.')
+            return
+        key = signature_key(battle_scope(ctx), target.id)
+        await asyncio.to_thread(self.signatures.update_one, {'_id': key},
+                                {'$set': {'class': name}, '$inc': {'class_revision': 1}}, upsert=True)
+        await ctx.send(f'{display_text(target.display_name)} ahora pelea como **{name}**.')
+
+    async def fight_profiles(self, scope, members):
         keys = {i: signature_key(scope, m.id) for i, m in enumerate(members)
                 if m is not None and not is_bot(m)}
         if not keys:
@@ -279,13 +327,11 @@ class DeathBattle(commands.Cog):
         query = {'_id': {'$in': list(keys.values())}}
         try:
             profiles = await asyncio.to_thread(
-                lambda: {p['_id']: p['moves'] for p in self.signatures.find(query)})
+                lambda: {p['_id']: p for p in self.signatures.find(query)})
         except PyMongoError:
             logger.exception('Error al consultar movimientos; la pelea continúa sin ellos')
             return {}
-        # El sorteo del nombre no consume el generador que decide los turnos del combate.
-        return {i: display_text(secrets.choice(profiles[key])) for i, key in keys.items()
-                if profiles.get(key)}
+        return {i: profiles[key] for i, key in keys.items() if key in profiles}
 
     @commands.command(aliases=['deathbattle', 'pelea'], usage='@usuario o <personaje> [segundo rival]')
     @commands.max_concurrency(1, per=commands.BucketType.channel, wait=False)
@@ -331,17 +377,20 @@ class DeathBattle(commands.Cog):
         avatars = await asyncio.gather(*(read_avatar(m) for m in members))
         card = await asyncio.to_thread(render_battle_card, names, avatars)
         labels = tuple(display_text(n) for n in names)
-        embed = scoreboard(labels, (MAX_HP, MAX_HP), '⚔️ Death Battle', '¡Los dos rivales entran a la arena!')
+        profiles = await self.fight_profiles(battle_scope(ctx), members)
+        classes = {i: p['class'] for i, p in profiles.items() if p.get('class') in BATTLE_CLASSES}
+        signatures = {i: display_text(secrets.choice(p['moves'])) for i, p in profiles.items() if p.get('moves')}
+        board_labels = tuple(f'{label} · {classes[i]}' if i in classes else label for i, label in enumerate(labels))
+        embed = scoreboard(board_labels, (MAX_HP, MAX_HP), '⚔️ Death Battle', '¡Los dos rivales entran a la arena!')
         with card:
             poster = discord.File(card, filename='deathbattle.png')
             message = await ctx.send(embed=embed, file=poster, allowed_mentions=discord.AllowedMentions.none())
         record_id = message.id if is_rematch else ctx.message.id
 
-        signatures = await self.fight_signatures(battle_scope(ctx), members)
-        log_lines = [f'{labels[0]} vs. {labels[1]} · PV iniciales: {MAX_HP} – {MAX_HP}']
+        log_lines = [f'{board_labels[0]} vs. {board_labels[1]} · PV iniciales: {MAX_HP} – {MAX_HP}']
         for number, turn in enumerate(simulate_battle(), 1):
             await asyncio.sleep(2)
-            text = turn.narrate(labels)
+            text = turn.narrate(labels, BATTLE_CLASSES.get(classes.get(turn.attacker), ()))
             if turn.damage and turn.attacker in signatures:
                 move = signatures.pop(turn.attacker)
                 text = f'✨ {labels[turn.attacker]} usa **{move}**. {text}'
@@ -349,7 +398,7 @@ class DeathBattle(commands.Cog):
             if 0 in turn.hp or turn.defender_fled:
                 ending = 'huida' if turn.defender_fled else 'KO'
                 title = f'🏆 ¡Victoria de {labels[turn.attacker]} por {ending}!'
-                embed = scoreboard(labels, turn.hp, title, f'Turno {number} · {text}')
+                embed = scoreboard(board_labels, turn.hp, title, f'Turno {number} · {text}')
                 final_card = await asyncio.to_thread(render_battle_card, names, avatars, loser=1 - turn.attacker)
                 combat_log = '\n'.join([*log_lines, title])
                 if not is_rematch and any(m is not None and not is_bot(m) for m in members):
@@ -379,7 +428,7 @@ class DeathBattle(commands.Cog):
                         except discord.HTTPException:
                             logger.warning('No pude añadir :%s: a la pelea %s', emoji_name, record_id)
                 return
-            await message.edit(embed=scoreboard(labels, turn.hp, f'⚔️ Turno {number}', text))
+            await message.edit(embed=scoreboard(board_labels, turn.hp, f'⚔️ Turno {number}', text))
 
     async def record_result(self, ctx, message, embed, fighters, winner, *,
                             record_id, names, turns, fled, challenger_id, combat_log):
@@ -401,7 +450,7 @@ class DeathBattle(commands.Cog):
         }
         if eligible:
             result['xp_day'] = result['finished_at'].strftime('%Y-%m-%d')
-        reward = title_news = None
+        reward = cv_news = title_news = None
         try:
             async with self._result_locks[result['scope']]:
                 outcome = await asyncio.to_thread(
@@ -410,6 +459,7 @@ class DeathBattle(commands.Cog):
                 if outcome.upserted_id is not None:
                     if eligible:
                         reward = await self.reward_text(ctx, result)
+                    cv_news = await self.award_cv_drop(ctx, result, members[winner])
                     if ctx.guild is not None:
                         try:
                             title_news = await self.resolve_title(
@@ -430,6 +480,8 @@ class DeathBattle(commands.Cog):
             lines.append(head_to_head)
         if reward is not None:
             lines.append(reward)
+        if cv_news is not None:
+            lines.append(cv_news)
         if title_news:
             lines.append(title_news)
         if len(lines) == 1:
@@ -439,6 +491,32 @@ class DeathBattle(commands.Cog):
             await message.edit(embed=embed)
         except discord.HTTPException:
             logger.warning('No pude anunciar la XP de la pelea %s', record_id)
+
+    def cv_drop_roll(self):
+        """Tirada independiente del 5 % para el Currículum Vitae del ganador."""
+        return secrets.randbelow(100) < 5
+
+    async def award_cv_drop(self, ctx, result, winner_member):
+        """Añade un 📄 Currículum Vitae al inventario del ganador humano de
+        una victoria recién registrada (5 %; cualquier modalidad: PVE,
+        exhibición, revancha o DM).
+
+        Devuelve el anuncio para la cartelera, o None si no hay premio
+        (tirada fallida, ganador bot o personaje) o si la escritura falla;
+        en ese caso el error queda aislado y no afecta a las demás recompensas.
+        """
+        if winner_member is None or is_bot(winner_member) or not self.cv_drop_roll():
+            return None
+        key = signature_key(result['scope'], winner_member.id)
+        try:
+            await asyncio.to_thread(
+                self.signatures.update_one, {'_id': key}, {'$inc': {'cv': 1}}, upsert=True)
+        except PyMongoError:
+            logger.exception('No pude registrar el Currículum Vitae de %s', key)
+            return None
+        name = display_text(result['winner']['name'])
+        return (f'📄 Currículum Vitae añadido al inventario de {name}. '
+                f'Úsalo con `{ctx.prefix}clase`.')
 
     async def head_to_head_text(self, scope, participants):
         """Texto del marcador histórico entre ambos rivales, o None si el

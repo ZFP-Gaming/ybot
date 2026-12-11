@@ -13,7 +13,12 @@ from discord.ext import commands
 from PIL import Image
 from deathbattle import Turn, simulate_battle
 from deathbattle_levels import WIN_XP, progress
+from deathbattle_profiles import BATTLE_CLASSES, class_offer
+from cogs.deathbattle import DeathBattle
 from pymongo.errors import PyMongoError
+
+# Referencia al método real antes de que asyncSetUp lo parchee.
+REAL_CV_DROP_ROLL = DeathBattle.cv_drop_roll
 
 
 def ko_turns():
@@ -262,6 +267,10 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         # Las pruebas de KO usan un duelo reproducible.
         self.enterContext(patch('cogs.deathbattle.simulate_battle',
                                 side_effect=lambda: simulate_battle(random.Random(0))))
+        # El sorteo del Currículum Vitae es aleatorio: se fija en "sin premio"
+        # para que no altere los anuncios esperados por las demás pruebas.
+        self.enterContext(patch('cogs.deathbattle.DeathBattle.cv_drop_roll',
+                                return_value=False))
 
     def guild(self, id=99, members=()):
         """Doble de guild con roles y miembros reales para el campeonato."""
@@ -1359,6 +1368,87 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Nivel 1 · Aspirante', text)
         self.assertNotIn('👑', text)
 
+    async def test_clase_manual_solo_id_autorizado_en_servidor(self):
+        rival = fake_member(123, 'Martina')
+        admin = fake_member(134686670535524352, 'Admin')
+
+        async def run(command, author, guild):
+            ctx = await self.context(f'y {command}', [rival], guild=guild, author=author)
+            await ctx.command.invoke(ctx)
+            return self.sent_text(ctx)
+
+        for command in ('clase <@123> Huaso', 'clase ninguna', 'elegir 2'):
+            self.assertIn('Solo el administrador', await run(command, rival, self.guild()))
+        self.assertIn('Solo el administrador', await run('clase <@123> Huaso', admin, None))
+        self.assertIn('Usa', await run('clase <@123> desconocida', admin, self.guild()))
+        self.signatures.update_one.assert_not_called()
+        self.assertIn('Martina ahora pelea como **Huaso**', await run('clase <@!123> HUASO', admin, self.guild()))
+        self.signatures.update_one.assert_called_once_with(
+            {'_id': 'guild:99:user:123'}, {'$set': {'class': 'Huaso'}, '$inc': {'class_revision': 1}}, upsert=True)
+
+    async def test_clase_requiere_cv_y_canjea_solo_al_confirmar(self):
+        async def open_picker(profile):
+            self.signatures.find_one.return_value = profile
+            ctx = await self.context('y clase', guild=self.guild())
+            with patch('cogs.deathbattle.ClassPicker') as picker:
+                await ctx.command.invoke(ctx)
+            return ctx, picker
+
+        ctx, picker = await open_picker({'class': 'Huaso'})
+        self.assertIn('5 %', self.sent_text(ctx))
+        picker.assert_not_called()
+        for current in (None, 'Huaso'):
+            profile = {'cv': 2}
+            if current:
+                profile.update({'class': current, 'class_revision': 7})
+            ctx, picker = await open_picker(profile)
+            owner, options, keep, redeem = picker.call_args.args
+            self.assertEqual((owner, keep), (42, current))
+            self.assertEqual(len(set(options)), 3)
+            self.assertNotIn(current, options)
+            self.signatures.update_one.assert_not_called()
+            self.assertFalse(await redeem('postulante fantasma'))
+            self.signatures.update_one.return_value.modified_count = 1
+            choice = current or options[0]
+            self.assertTrue(await redeem(choice))
+            self.signatures.update_one.assert_called_once_with(
+                {'_id': 'guild:99:user:42', 'cv': {'$gte': 1}, 'class_revision': profile.get('class_revision')},
+                {'$inc': {'cv': -1, 'class_revision': 1}, '$set': {'class': choice}})
+            self.signatures.update_one.return_value.modified_count = 0
+            self.assertFalse(await redeem(choice))
+            self.signatures.update_one.reset_mock()
+
+        ctx = await self.context('y personalizar')
+        with patch('cogs.deathbattle.SignatureEditor') as editor:
+            await ctx.command.invoke(ctx)
+        self.assertEqual(editor.call_args.args[1], [])
+
+    def test_oferta_estable_para_el_mismo_cv(self):
+        attacks = [move for moves in BATTLE_CLASSES.values() for move in moves]
+        self.assertTrue(all(len(moves) == 3 for moves in BATTLE_CLASSES.values()))
+        self.assertEqual(len(attacks), len(set(attacks)))
+        for current in (None, *BATTLE_CLASSES):
+            options = class_offer('guild:99:user:42', 3, current)
+            self.assertEqual(options, class_offer('guild:99:user:42', 3, current))
+            self.assertEqual(len(set(options)), 3)
+            self.assertTrue(set(options) <= BATTLE_CLASSES.keys() - {current})
+
+    async def test_clases_en_cartelera_y_log_sin_mezclar_los_ataques(self):
+        self.signatures.find.return_value = [
+            {'_id': 'guild:99:user:42', 'class': 'Huaso', 'moves': ['Remolino']},
+            {'_id': 'guild:99:user:123', 'class': 'Arquero'}]
+        with patch('deathbattle.secrets.randbelow', return_value=0):
+            ctx, posters = await self.fight_with_posters(turns=ko_turns())
+        self.assertEqual([field.name for field in ctx.send.call_args.kwargs['embed'].fields],
+                         ['Ernesto · Huaso', 'Martina · Arquero'])
+        log = self.history.documents[500]['combat_log']
+        self.assertIn('Ernesto · Huaso vs. Martina · Arquero', log)
+        self.assertIn('Ernesto usa Lazo del rodeo contra Martina (10 pv de daño)', log)
+        self.assertIn('Martina usa Flecha cometa contra Ernesto (10 pv de daño)', log)
+        self.assertEqual(log.count('Remolino'), 1)
+        self.assertIn('Lazo del rodeo', self.closing_embed(posters[0]).description)
+        self.assertEqual(self.history.documents[500]['winner']['name'], 'Ernesto')
+
     async def test_firma_desbloquea_el_segundo_nombre_al_llegar_a_50_en_ese_scope(self):
         guild = self.guild()
 
@@ -1407,6 +1497,112 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('30 pv de daño', descriptions[2])
         self.assertNotIn('Aurora', descriptions[-1])
         self.signatures.find.assert_called_once_with({'_id': {'$in': ['guild:99:user:42', 'guild:99:user:123']}})
+
+    def cv_increments(self):
+        """Llamadas de $inc de cv registradas sobre la colección de firmas."""
+        return [call for call in self.signatures.update_one.call_args_list
+                if call.args[1:2] == ({'$inc': {'cv': 1}},)]
+
+    async def finish_dm_duel(self, message_id, *, winner=0):
+        """Duelo por DM contra un humano, con la tirada de cv activada."""
+        member = fake_member(123, 'Martina')
+        ctx = await self.context('y pelea <@123>', [member])
+        ctx.message.id = message_id
+        hp = (40, 0) if winner == 0 else (0, 40)
+        turn = Turn(winner, hp, 12, '{a} golpea a {d}')
+        with patch('cogs.deathbattle.simulate_battle', return_value=[turn]), \
+             patch('cogs.deathbattle.read_avatar', new=AsyncMock(return_value=None)), \
+             patch('cogs.deathbattle.render_battle_card',
+                   side_effect=lambda *a, **kw: BytesIO(b'card')), \
+             patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
+            await ctx.command.invoke(ctx)
+        return str(ctx.send.return_value.edit.await_args.kwargs['embed'].to_dict())
+
+    async def test_cv_drop_frontera_de_la_tirada_4_y_5(self):
+        with patch.object(DeathBattle, 'cv_drop_roll', REAL_CV_DROP_ROLL), \
+             patch('cogs.deathbattle.secrets.randbelow', return_value=4):
+            self.assertTrue(DeathBattle.cv_drop_roll(None))
+            self.assertTrue(DeathBattle.cv_drop_roll(None))  # Determinista dentro del parche.
+        with patch.object(DeathBattle, 'cv_drop_roll', REAL_CV_DROP_ROLL), \
+             patch('cogs.deathbattle.secrets.randbelow', return_value=5):
+            self.assertFalse(DeathBattle.cv_drop_roll(None))
+
+    async def test_cv_drop_premia_y_anuncia_al_ganador_humano(self):
+        for winner, key, name in [(0, 'guild:99:user:42', 'Ernesto'),
+                                  (1, 'guild:99:user:123', 'Martina')]:
+            with self.subTest(winner=winner):
+                self.signatures.reset_mock()
+                self.signatures.find.return_value = []
+                self.signatures.find_one.return_value = None
+                with patch('cogs.deathbattle.DeathBattle.cv_drop_roll', return_value=True):
+                    result = await self.finish_duel(10 + winner, winner=winner)
+                self.assertIn(f'📄 Currículum Vitae añadido al inventario de {name}. '
+                              f'Úsalo con `y clase`.', result)
+                self.signatures.update_one.assert_called_once_with(
+                    {'_id': key}, {'$inc': {'cv': 1}}, upsert=True)
+
+    async def test_cv_drop_cuenta_pve_y_exhibicion_pero_nunca_bots_ni_personajes(self):
+        with patch('cogs.deathbattle.DeathBattle.cv_drop_roll', return_value=True):
+            # PVE: el humano vence a un bot (sin XP, pero con CV).
+            self.assertIn('📄 Currículum Vitae añadido al inventario de Ernesto. '
+                          'Úsalo con `y clase`.',
+                          await self.finish_duel(1, bot_rival=True))
+            # Exhibición organizada por un tercero: gana un participante humano.
+            self.assertIn('📄 Currículum Vitae añadido al inventario de Martina. '
+                          'Úsalo con `y clase`.',
+                          await self.finish_duel(2, args='<@123> <@456>'))
+        self.assertEqual([call.args[0]['_id'] for call in self.cv_increments()],
+                         ['guild:99:user:42', 'guild:99:user:123'])
+        # Un bot que gana no sortea ni acumula CV.
+        self.signatures.reset_mock()
+        with patch('cogs.deathbattle.DeathBattle.cv_drop_roll',
+                   return_value=True) as roll:
+            result = await self.finish_duel(3, winner=1, bot_rival=True)
+        roll.assert_not_called()
+        self.assertNotIn('Currículum Vitae', result)
+        self.signatures.update_one.assert_not_called()
+        # Un personaje (sin miembro de Discord) que gana, tampoco.
+        with patch('cogs.deathbattle.DeathBattle.cv_drop_roll',
+                   return_value=True) as roll:
+            result = await self.finish_duel(4, winner=1, args='<@123> <Dragón>')
+        roll.assert_not_called()
+        self.assertNotIn('Currículum Vitae', result)
+        self.signatures.update_one.assert_not_called()
+
+    async def test_cv_drop_tambien_en_huida_y_en_dm(self):
+        with patch('cogs.deathbattle.DeathBattle.cv_drop_roll', return_value=True):
+            self.assertIn('📄 Currículum Vitae añadido al inventario de Ernesto. '
+                          'Úsalo con `y clase`.',
+                          await self.finish_duel(1, fled=True))
+            self.assertIn('📄 Currículum Vitae añadido al inventario de Ernesto. '
+                          'Úsalo con `y clase`.',
+                          await self.finish_dm_duel(2))
+        self.assertEqual([call.args[0]['_id'] for call in self.cv_increments()],
+                         ['guild:99:user:42', 'dm:7:user:42'])
+
+    async def test_cv_drop_no_duplica_en_reintentos_ni_premia_sin_tirada(self):
+        with patch('cogs.deathbattle.DeathBattle.cv_drop_roll', return_value=True):
+            self.assertIn('📄 Currículum Vitae añadido al inventario de Ernesto. '
+                          'Úsalo con `y clase`.',
+                          await self.finish_duel(4))
+            # Reintento con el mismo id de mensaje: la pelea ya estaba registrada.
+            self.assertNotIn('Currículum Vitae', await self.finish_duel(4))
+        self.assertEqual(len(self.cv_increments()), 1)
+        # Tirada fallida: ni anuncio ni escritura.
+        self.signatures.reset_mock()
+        with patch('cogs.deathbattle.DeathBattle.cv_drop_roll', return_value=False):
+            result = await self.finish_duel(5)
+        self.assertNotIn('Currículum Vitae', result)
+        self.signatures.update_one.assert_not_called()
+
+    async def test_cv_drop_error_de_escritura_no_rompe_otros_premios(self):
+        self.signatures.update_one.side_effect = PyMongoError('sin conexión')
+        with patch('cogs.deathbattle.DeathBattle.cv_drop_roll', return_value=True):
+            with self.assertLogs('cogs.deathbattle', level='ERROR'):
+                result = await self.finish_duel(1)
+        self.assertIn('+100 XP', result)
+        self.assertIn('Historial cara a cara', result)
+        self.assertNotIn('Currículum Vitae', result)
 
     async def test_fallo_de_lectura_de_firmas_no_impide_la_pelea(self):
         self.signatures.find.side_effect = PyMongoError('sin conexión')

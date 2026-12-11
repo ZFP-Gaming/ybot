@@ -39,6 +39,7 @@ from bs4 import BeautifulSoup
 from faker import Faker
 from leaderboard import ranking_badge, send_pages, send_ranking
 from echo_mentions import resolve_user_mentions
+from deathbattle_profiles import battle_scope, signature_key
 from voice_connection import ensure_voice_connection, ficha_autojoin, voice_signal_state
 
 
@@ -906,10 +907,6 @@ async def boss(ctx):
         await ctx.send('No encontré resultados')
 
 @bot.command()
-async def clase(ctx):
-    await ctx.send('Puedes elegir tu clase con el comando "y elegir".\n1. Guerrero\n2. Arquero\n3. Huaso')
-
-@bot.command()
 @commands.cooldown(1, 300, commands.BucketType.user)
 async def monedas(ctx):
     id = ctx.message.author.id
@@ -1333,15 +1330,21 @@ async def cachipun(ctx, monedas, objeto):
 
 @bot.command(aliases = ['inv'])
 async def inventario(ctx):
-    id = ctx.message.author.id
-    data = inv.find_one({'id':id})
-    if data:
-        if 'monedas' and 'madera' and 'roca' in data:
-            await ctx.send(f'Tienes:\n-{data["monedas"]} monedas 💰\n-{data["madera"]} maderas 🪓\n-{data["roca"]} rocas')
-        else:
-            await ctx.send('Cuando tengas monedas, madera y rocas en tu inventario, te mostrare todo.')
-    else:
-        await ctx.send('Creo que no tienes nada en tu bolsa.')
+    user_id = ctx.author.id
+    key = signature_key(battle_scope(ctx), user_id)
+    try:
+        data, profile = await asyncio.gather(
+            asyncio.to_thread(inv.find_one, {'id': user_id}),
+            asyncio.to_thread(bot.deathbattle_signatures.find_one, {'_id': key}))
+    except pymongo.errors.PyMongoError:
+        await ctx.send('No pude consultar tu inventario. Intenta de nuevo más tarde.')
+        return
+    materials = [('monedas', 'monedas 💰'), ('madera', 'maderas 🪓'), ('roca', 'rocas')]
+    items = [f'• {data[field]} {label}' for field, label in materials if field in (data or {})]
+    cv = (profile or {}).get('cv', 0)
+    if cv:
+        items.append(f'• {cv} 📄 Currículum Vitae · usa `{ctx.prefix}clase`')
+    await ctx.send('Tienes:\n' + '\n'.join(items) if items else 'Creo que no tienes nada en tu bolsa.')
 
 @bot.command()
 @commands.cooldown(1, 300, commands.BucketType.user)
