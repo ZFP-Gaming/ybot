@@ -1435,18 +1435,18 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_clases_en_cartelera_y_log_sin_mezclar_los_ataques(self):
         self.signatures.find.return_value = [
-            {'_id': 'guild:99:user:42', 'class': 'Huaso', 'moves': ['Remolino']},
+            {'_id': 'guild:99:user:42', 'class': 'Ninja', 'moves': ['Remolino']},
             {'_id': 'guild:99:user:123', 'class': 'Arquero'}]
         with patch('deathbattle.secrets.randbelow', return_value=0):
             ctx, posters = await self.fight_with_posters(turns=ko_turns())
         self.assertEqual([field.name for field in ctx.send.call_args.kwargs['embed'].fields],
-                         ['Ernesto · Huaso', 'Martina · Arquero'])
+                         ['Ernesto · Ninja', 'Martina · Arquero'])
         log = self.history.documents[500]['combat_log']
-        self.assertIn('Ernesto · Huaso vs. Martina · Arquero', log)
-        self.assertIn('Ernesto usa Lazo del rodeo contra Martina (10 pv de daño)', log)
-        self.assertIn('Martina usa Flecha cometa contra Ernesto (10 pv de daño)', log)
+        self.assertIn('Ernesto · Ninja vs. Martina · Arquero', log)
+        self.assertIn('Ernesto usa Rasenshuriken contra Martina (10 pv de daño)', log)
+        self.assertIn('Martina usa Disparo Arcano contra Ernesto (10 pv de daño)', log)
         self.assertEqual(log.count('Remolino'), 1)
-        self.assertIn('Lazo del rodeo', self.closing_embed(posters[0]).description)
+        self.assertIn('Rasenshuriken', self.closing_embed(posters[0]).description)
         self.assertEqual(self.history.documents[500]['winner']['name'], 'Ernesto')
 
     async def test_firma_desbloquea_el_segundo_nombre_al_llegar_a_50_en_ese_scope(self):

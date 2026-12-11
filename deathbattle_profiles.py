@@ -2,10 +2,11 @@ import random
 
 
 BATTLE_CLASSES = {
-    'Guerrero': ('Tajo del eclipse', 'Martillo del alba', 'Carga de hierro'),
-    'Arquero': ('Flecha cometa', 'Lluvia de saetas', 'Disparo lunar'),
+    'Guerrero': ('Golpe mortal', 'Torbellino', 'Ejecutar'),
+    'Arquero': ('Disparo Arcano', 'Multidisparo', 'Disparo explosivo'),
     'Huaso': ('Lazo del rodeo', 'Espuelazo', 'Zapateo sísmico'),
     'Mago': ('Nova astral', 'Cometa de hielo', 'Pulso de maná'),
+    'Ninja': ('Rasenshuriken', 'Raikiri', 'Ōkashō'),
 }
 
 
