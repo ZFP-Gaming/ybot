@@ -1428,10 +1428,53 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(len(moves) == 3 for moves in BATTLE_CLASSES.values()))
         self.assertEqual(len(attacks), len(set(attacks)))
         for current in (None, *BATTLE_CLASSES):
-            options = class_offer('guild:99:user:42', 3, current)
-            self.assertEqual(options, class_offer('guild:99:user:42', 3, current))
+            options = class_offer('guild:99:user:42', 3, current, user_id=42)
+            self.assertEqual(options, class_offer('guild:99:user:42', 3, current, user_id=42))
             self.assertEqual(len(set(options)), 3)
             self.assertTrue(set(options) <= BATTLE_CLASSES.keys() - {current})
+            self.assertNotIn('Miembro de Akatsuki', options)
+
+    async def test_akatsuki_asignacion_y_cv_restringidos_por_id_no_por_apodo(self):
+        owner = fake_member(295331863797563402, 'Itachi')
+        other = fake_member(123, 'Itachi')
+        admin = fake_member(134686670535524352, 'Admin')
+        for member in (other, owner):
+            ctx = await self.context(f'y clase <@{member.id}> Miembro de Akatsuki', [member],
+                                     guild=self.guild(), author=admin)
+            await ctx.command.invoke(ctx)
+            if member is other:
+                self.signatures.update_one.assert_not_called()
+                self.assertNotIn('Miembro de Akatsuki', self.sent_text(ctx))
+            else:
+                self.signatures.update_one.assert_called_once_with(
+                    {'_id': f'guild:99:user:{owner.id}'},
+                    {'$set': {'class': 'Miembro de Akatsuki'}, '$inc': {'class_revision': 1}}, upsert=True)
+
+        self.signatures.update_one.reset_mock()
+        self.signatures.find_one.return_value = {'cv': 1, 'class': 'Ninja Akatsuki'}
+        ctx = await self.context('y clase', guild=self.guild(), author=other)
+        with patch('cogs.deathbattle.ClassPicker') as picker:
+            await ctx.command.invoke(ctx)
+        _, options, keep, redeem = picker.call_args.args
+        self.assertNotIn('Miembro de Akatsuki', options)
+        self.assertIsNone(keep)
+        self.assertFalse(await redeem('Miembro de Akatsuki'))
+        self.signatures.update_one.assert_not_called()
+        self.assertTrue(any('Miembro de Akatsuki' in class_offer(f'guild:99:user:{owner.id}', rev, 'Ninja',
+                                                           user_id=owner.id) for rev in range(20)))
+
+    async def test_akatsuki_solo_el_titular_usa_tecnicas_de_itachi(self):
+        owner = fake_member(295331863797563402, 'Itachi')
+        self.signatures.find.return_value = [
+            {'_id': f'guild:99:user:{owner.id}', 'class': 'Ninja Akatsuki', 'moves': ['Técnica personal']},
+            {'_id': 'guild:99:user:123', 'class': 'Miembro de Akatsuki'}]
+        with patch('deathbattle.secrets.randbelow', side_effect=lambda n: n - 1):
+            ctx, _ = await self.fight_with_posters(author=owner, turns=ko_turns())
+        self.assertEqual([field.name for field in ctx.send.call_args.kwargs['embed'].fields],
+                         ['Itachi · Miembro de Akatsuki', 'Martina'])
+        log = self.history.documents[500]['combat_log']
+        self.assertEqual(log.count('Yasaka no Magatama'), 2)
+        self.assertNotIn('Técnica personal', log)
 
     async def test_clases_en_cartelera_y_log_sin_mezclar_los_ataques(self):
         self.signatures.find.return_value = [

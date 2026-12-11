@@ -26,6 +26,8 @@ La clase aparece en la cartelera y añade tres ataques propios a los comunes. No
 
 Guerrero y Arquero usan técnicas de *World of Warcraft*: **Golpe mortal**, **Torbellino** y **Ejecutar** para Guerrero; **Disparo Arcano**, **Multidisparo** y **Disparo explosivo** para Arquero. Ninja usa tres técnicas del equipo 7 de *Naruto*: **Rasenshuriken** de Naruto, **Raikiri** de Kakashi y **Ōkashō** (golpe de la flor de cerezo) de Sakura.
 
+**Miembro de Akatsuki** está reservada a la cuenta `295331863797563402`. Solo a esa cuenta le puede salir en un CV y solo a ella puede asignársela el administrador. Con la clase equipada, todos sus ataques se narran como técnicas de Itachi Uchiha: **Tsukuyomi**, **Amaterasu** o **Yasaka no Magatama**. No se mezclan con ataques comunes ni con movimientos personales; estos últimos se conservan para cuando cambie de clase.
+
 **Signature moves:** escribe `y personalizar` y pulsa **Editar movimientos** para ponerle nombre a tu técnica en un formulario de Discord. Puedes volver a abrirlo para cambiarla. Tienes un movimiento desde el nivel 1; al llegar al nivel 50 en ese servidor o conversación privada puedes añadir un segundo. En cada pelea, tu primer golpe acertado lleva el nombre de uno de tus movimientos, elegido al azar si tienes dos. No cambia el daño ni la XP.
 
 Al terminar, el **cara a cara** muestra cuántas victorias lleva cada rival contra el otro, incluida la pelea que acaba de terminar. Por ejemplo: si Martina iba perdiendo 1–2 y gana, el marcador queda 2–2. Cuenta también las peleas anteriores que ya estén en el historial del mismo servidor (o de esa conversación privada).

@@ -5,7 +5,7 @@ import random
 import unittest
 from unittest.mock import Mock, patch
 
-from deathbattle import MAX_HP, _ACTIONS, _DODGES, Turn, simulate_battle
+from deathbattle import (MAX_HP, _ACTIONS, _DODGES, Turn, simulate_battle)
 
 
 class TestCatalogo(unittest.TestCase):
@@ -210,6 +210,111 @@ class TestNarrateClassMoves(unittest.TestCase):
                     self.assertIn(self.NAMES[t.attacker], frase)
                     self.assertIn(str(t.damage) if t.damage else "sin daño",
                                  frase)
+
+
+class TestNarrateExclusive(unittest.TestCase):
+    """Turn.narrate(..., exclusive=True): todo el turno sale de class_moves."""
+
+    NAMES = ("Aldric", "Vex")
+    MOVES = ("Bola de Fuego", "Tormenta de Rayos", "Lanza de Hielo")
+
+    def _turn(self, **kwargs):
+        kwargs.setdefault("attacker", 0)
+        kwargs.setdefault("hp", (100, 88))
+        kwargs.setdefault("damage", 12)
+        kwargs.setdefault("text", "{a} lanza un rayo arcano contra {d}")
+        return Turn(**kwargs)
+
+    def test_golpe_exclusivo_sortea_solo_class_moves(self):
+        turn = self._turn()
+        for k, move in enumerate(self.MOVES):
+            with self.subTest(k=k), patch("deathbattle.secrets.randbelow",
+                                           return_value=k):
+                self.assertEqual(
+                    turn.narrate(self.NAMES, self.MOVES, exclusive=True),
+                    "Aldric usa %s contra Vex (12 pv de daño)" % move)
+
+    def test_esquiva_exclusiva_con_preparacion_y_contraataque(self):
+        # Esquiva pura: sólo el texto de esquiva con class_move.
+        turn = self._turn(
+            damage=0,
+            text="{a} lanza un rayo arcano, pero {d} lo esquiva ágilmente")
+        with patch("deathbattle.secrets.randbelow", return_value=1):
+            self.assertEqual(
+                turn.narrate(self.NAMES, self.MOVES, exclusive=True),
+                "Aldric usa Tormenta de Rayos contra Vex, pero Vex lo esquiva"
+                " (sin daño)")
+        # Esquiva con preparación de contraataque preservada.
+        turn = self._turn(
+            damage=0,
+            text="{a} lanza un rayo arcano, pero {d} lo esquiva ágilmente"
+                 ". {d} prepara un contraataque")
+        with patch("deathbattle.secrets.randbelow", return_value=2):
+            self.assertEqual(
+                turn.narrate(self.NAMES, self.MOVES, exclusive=True),
+                "Aldric usa Lanza de Hielo contra Vex, pero Vex lo esquiva"
+                 ". Vex prepara un contraataque (sin daño)")
+        # Contraataque preparado + golpe: prefijo y daño preservados.
+        turn = self._turn(
+            text="¡Contraataque! {a} golpea a {d} con su espada rúnica")
+        with patch("deathbattle.secrets.randbelow", return_value=0):
+            self.assertEqual(
+                turn.narrate(self.NAMES, self.MOVES, exclusive=True),
+                "¡Contraataque! Aldric usa Bola de Fuego contra Vex"
+                " (12 pv de daño)")
+
+    def test_huida_preservada_en_exclusivo(self):
+        turn = self._turn(hp=(100, 9), defender_fled=True)
+        with patch("deathbattle.secrets.randbelow", return_value=1):
+            self.assertEqual(
+                turn.narrate(self.NAMES, self.MOVES, exclusive=True),
+                "Aldric usa Tormenta de Rayos contra Vex (12 pv de daño)"
+                ". ¡Vex huye de la arena!")
+
+    def test_exclusivo_sin_class_moves_cae_en_texto_original(self):
+        with patch("deathbattle.secrets.randbelow",
+                   side_effect=AssertionError("no debe sortearse")):
+            self.assertEqual(
+                self._turn().narrate(self.NAMES, exclusive=True),
+                "Aldric lanza un rayo arcano contra Vex (12 pv de daño)")
+            self.assertEqual(
+                self._turn(damage=0,
+                           text="{a} lanza un rayo arcano, pero {d} lo esquiva"
+                                " ágilmente").narrate(self.NAMES, exclusive=True),
+                "Aldric lanza un rayo arcano, pero Vex lo esquiva ágilmente"
+                " (sin daño)")
+
+    def test_no_exclusivo_inalterado_en_esquiva(self):
+        # Sin exclusive, la esquiva nunca usa class_moves ni sortea.
+        turn = self._turn(
+            damage=0,
+            text="{a} lanza un rayo arcano, pero {d} lo esquiva ágilmente")
+        with patch("deathbattle.secrets.randbelow",
+                   side_effect=AssertionError("no debe sortearse")):
+            self.assertEqual(
+                turn.narrate(self.NAMES, self.MOVES),
+                "Aldric lanza un rayo arcano, pero Vex lo esquiva ágilmente"
+                " (sin daño)")
+
+    def test_exclusivo_en_simulacion_completa_solo_class_moves(self):
+        # Todos los turnos de peleas reales, narrados en exclusivo, mencionan
+        # un class_move y conservan daño/huida/contraataque.
+        import re
+        patron = re.compile(
+            r"usa (?:%s) contra" % "|".join(map(re.escape, self.MOVES)))
+        for seed in range(20):
+            rng = random.Random(seed)
+            with patch("deathbattle.secrets.randbelow", return_value=0):
+                for t in simulate_battle(rng):
+                    antes = (t.hp, t.damage)
+                    frase = t.narrate(self.NAMES, self.MOVES, exclusive=True)
+                    self.assertEqual((t.hp, t.damage), antes)
+                    self.assertRegex(frase, patron)
+                    self.assertIn(self.NAMES[t.attacker], frase)
+                    self.assertIn(str(t.damage) if t.damage else "sin daño",
+                                 frase)
+                    if t.defender_fled:
+                        self.assertIn("huye de la arena", frase)
 
 
 class TestCalibracion(unittest.TestCase):

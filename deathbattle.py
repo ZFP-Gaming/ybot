@@ -21,6 +21,10 @@ _COUNTER_BONUS = 4
 # P(gana quien abre) ≈ 50% (calibrado por simulación, 49-51%).
 _REACT_BONUS = 8
 _FLEE_CHANCE = 0.01
+# Textos compartidos entre simulación y narración.
+_PREPARE_SUFFIX = ". {d} prepara un contraataque"
+_CLASS_MOVE_HIT = "{a} usa {move} contra {d}"
+_CLASS_MOVE_DODGE = "{a} usa {move} contra {d}, pero {d} lo esquiva"
 
 # (plantilla, daño_min, daño_max) — todas ofensivas, incl. objetos.
 _ACTIONS = [
@@ -88,7 +92,7 @@ class Turn:
         self._text = text
         self.defender_fled = defender_fled
 
-    def narrate(self, names, class_moves=()):
+    def narrate(self, names, class_moves=(), *, exclusive=False):
         """Devuelve una frase breve en español con nombres, acción y daño.
 
         class_moves: hasta tres nombres de ataques propios de la clase del
@@ -98,15 +102,32 @@ class Turn:
         la acción base se reemplaza por '{a} usa {move} contra {d}'.
         Contraataque, daño, huida y esquivas se preservan tal cual.
         Sin class_moves (o en esquiva) no hay sorteo y el texto es el original.
+
+        exclusive=True: si class_moves no está vacío, TODO el turno se narra
+        con class_moves (sorteo secrets.randbelow(len(class_moves))), también
+        las esquivas ('{a} usa {move} contra {d}, pero {d} lo esquiva'),
+        preservando contraataque, preparación de contraataque, daño y huida.
         """
         a, d = names[self.attacker], names[1 - self.attacker]
+        counter = self._text.startswith(self._COUNTER_PREFIX)
+        prep = self._text.endswith(_PREPARE_SUFFIX)
         base = None
-        if class_moves and self.damage > 0:
+        if exclusive and class_moves:
+            move = class_moves[secrets.randbelow(len(class_moves))]
+            if self.damage == 0:
+                base = _CLASS_MOVE_DODGE.format(a=a, d=d, move=move)
+                if prep:
+                    base += _PREPARE_SUFFIX.format(d=d)
+            else:
+                base = _CLASS_MOVE_HIT.format(a=a, d=d, move=move)
+            if counter:
+                base = self._COUNTER_PREFIX + base
+        elif class_moves and self.damage > 0:
             k = secrets.randbelow(len(_ACTIONS) + len(class_moves))
             if k < len(class_moves):
-                prefix = self._COUNTER_PREFIX if self._text.startswith(
-                    self._COUNTER_PREFIX) else ""
-                base = f"{prefix}{a} usa {class_moves[k]} contra {d}"
+                prefix = self._COUNTER_PREFIX if counter else ""
+                base = prefix + _CLASS_MOVE_HIT.format(
+                    a=a, d=d, move=class_moves[k])
         if base is None:
             base = self._text.format(a=a, d=d)
         if self.damage == 0:
@@ -148,7 +169,7 @@ def simulate_battle(rng=None):
             damage = 0
             text = _pick(rng, _DODGES)
             if next_counterattack:
-                text += ". {d} prepara un contraataque"
+                text += _PREPARE_SUFFIX
         else:
             # Acción ofensiva: daño efectivo = vida perdida, sin overkill.
             text, lo, hi = _pick(rng, _ACTIONS)

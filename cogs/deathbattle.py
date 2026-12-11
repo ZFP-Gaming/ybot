@@ -16,7 +16,8 @@ from battle_card import render_battle_card
 from class_picker import ClassPicker
 from deathbattle import MAX_HP, simulate_battle
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
-from deathbattle_profiles import BATTLE_CLASSES, battle_scope, class_offer, signature_key
+from deathbattle_profiles import (AKATSUKI_CLASS, BATTLE_CLASSES, available_classes,
+                                  battle_scope, class_offer, equipped_class, signature_key)
 from leaderboard import send_ranking
 from level_card import level_embed
 from signature_editor import SignatureEditor
@@ -279,14 +280,14 @@ class DeathBattle(commands.Cog):
             logger.exception('Error al consultar o guardar la clase')
             await ctx.send('No pude consultar o guardar tu clase. Intenta de nuevo más tarde.')
             return
-        current = profile.get('class')
+        current = equipped_class(ctx.author.id, profile.get('class'))
         cv = profile.get('cv', 0)
         summary = f'Tu clase: **{current or "ninguna"}**. 📄 Currículum Vitae en tu inventario: **{cv}**.'
         if cv < 1:
             await ctx.send(f'{summary}\nCada victoria tiene un 5 % de probabilidad de darte un CV.')
             return
         revision = profile.get('class_revision')
-        options = class_offer(key, revision, current)
+        options = class_offer(key, revision, current, user_id=ctx.author.id)
 
         async def redeem(name):
             if name not in options and not (current and name == current):
@@ -309,10 +310,11 @@ class DeathBattle(commands.Cog):
         target_arg, _, class_arg = option.strip().partition(' ')
         mention = USER_MENTION.fullmatch(target_arg)
         target = ctx.guild.get_member(int(mention[1])) if mention else None
-        name = next((n for n in BATTLE_CLASSES if n.casefold() == class_arg.strip().casefold()), None)
+        allowed = available_classes(target.id if target else None)
+        name = next((n for n in allowed if n.casefold() == class_arg.strip().casefold()), None)
         if not target or is_bot(target) or not name:
             await ctx.send(f'Usa `{ctx.prefix}clase @usuario Huaso` con una cuenta humana. '
-                           f'Clases: {", ".join(BATTLE_CLASSES)}.')
+                           f'Clases: {", ".join(allowed)}.')
             return
         key = signature_key(battle_scope(ctx), target.id)
         await asyncio.to_thread(self.signatures.update_one, {'_id': key},
@@ -378,8 +380,9 @@ class DeathBattle(commands.Cog):
         card = await asyncio.to_thread(render_battle_card, names, avatars)
         labels = tuple(display_text(n) for n in names)
         profiles = await self.fight_profiles(battle_scope(ctx), members)
-        classes = {i: p['class'] for i, p in profiles.items() if p.get('class') in BATTLE_CLASSES}
-        signatures = {i: display_text(secrets.choice(p['moves'])) for i, p in profiles.items() if p.get('moves')}
+        classes = {i: name for i, p in profiles.items() if (name := equipped_class(members[i].id, p.get('class')))}
+        signatures = {i: display_text(secrets.choice(p['moves'])) for i, p in profiles.items()
+                      if p.get('moves') and classes.get(i) != AKATSUKI_CLASS}
         board_labels = tuple(f'{label} · {classes[i]}' if i in classes else label for i, label in enumerate(labels))
         embed = scoreboard(board_labels, (MAX_HP, MAX_HP), '⚔️ Death Battle', '¡Los dos rivales entran a la arena!')
         with card:
@@ -390,7 +393,8 @@ class DeathBattle(commands.Cog):
         log_lines = [f'{board_labels[0]} vs. {board_labels[1]} · PV iniciales: {MAX_HP} – {MAX_HP}']
         for number, turn in enumerate(simulate_battle(), 1):
             await asyncio.sleep(2)
-            text = turn.narrate(labels, BATTLE_CLASSES.get(classes.get(turn.attacker), ()))
+            attacker_class = classes.get(turn.attacker)
+            text = turn.narrate(labels, BATTLE_CLASSES.get(attacker_class, ()), exclusive=attacker_class == AKATSUKI_CLASS)
             if turn.damage and turn.attacker in signatures:
                 move = signatures.pop(turn.attacker)
                 text = f'✨ {labels[turn.attacker]} usa **{move}**. {text}'
