@@ -24,7 +24,7 @@ Con al menos un CV, `y clase` ofrece **tres clases al azar** del catálogo dispo
 
 La clase aparece en la cartelera y añade tres ataques propios a los comunes. No modifica el daño, las esquivas, la XP, las probabilidades de ganar ni tus movimientos personales.
 
-Además de Guerrero, Arquero, Huaso, Mago y Ninja, puedes ser **Boxeador, Sniper, Policía o Sacerdote**. Si prefieres el humor, el catálogo incluye **Mitero**, **Pizzero**, **Cajero de Mc Donald's**, **Joven promesa ya no tan joven**, **Tulamancer**, **Adulto Rata**, **Enano**, **Otaku**, **Votante de Derecha**, **Votante de Izquierda**, **Psicólogo**, **Maestro Pokemon**, **Mecánico**, **Viejo loco** y **Terraplanista**. Los nombres con espacios no necesitan comillas: `y clase @Martina Viejo loco`.
+Además de Guerrero, Arquero, Huaso, Mago y Ninja, puedes ser **Boxeador, Sniper, Policía o Sacerdote**. Si prefieres el humor, el catálogo incluye **Mitero**, **Pizzero**, **Cajero de Mc Donald's**, **Joven promesa ya no tan joven**, **Tulamancer**, **Adulto Rata**, **Enano**, **Otaku**, **Votante de Derecha**, **Votante de Izquierda**, **Psicólogo**, **Maestro Pokemon**, **Mecánico**, **Viejo loco**, **Terraplanista** y **Egirl**. Los nombres con espacios no necesitan comillas: `y clase @Martina Viejo loco`.
 
 Guerrero y Arquero usan técnicas de *World of Warcraft*: **Golpe mortal**, **Torbellino** y **Ejecutar** para Guerrero; **Disparo Arcano**, **Multidisparo** y **Disparo explosivo** para Arquero. Ninja usa tres técnicas del equipo 7 de *Naruto*: **Rasenshuriken** de Naruto, **Raikiri** de Kakashi y **Ōkashō** (golpe de la flor de cerezo) de Sakura.
 

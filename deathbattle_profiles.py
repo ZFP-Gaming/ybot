@@ -28,6 +28,7 @@ BATTLE_CLASSES = {
     'Mecánico': ('Llave de diez fantasma', 'Presupuesto sin IVA', 'Combo del «venía así, jefe»'),
     'Viejo loco': ('Diario del 87 enrollado', 'Guate del día del níspero', 'Historia sin fin de la micro antigua'),
     'Terraplanista': ('Frisbi terráqueo', 'Empujón al borde del mapa', 'PowerPoint de 400 láminas'),
+    'Egirl': ('Destello de aro de luz', 'Zarpazo de audífonos con orejitas', 'Raid de corazones del chat'),
     AKATSUKI_CLASS: ('Tsukuyomi', 'Amaterasu', 'Yasaka no Magatama'),
 }
 
