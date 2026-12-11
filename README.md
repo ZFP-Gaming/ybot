@@ -20,9 +20,11 @@ Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. 
 
 **📄 Currículum Vitae:** cada victoria de un usuario tiene un **5 %** de probabilidad de añadir un CV a su inventario. Cuentan también las revanchas, exhibiciones y victorias contra bots o personajes, aunque no den XP. Los CV se acumulan por servidor o conversación privada. Consulta tu saldo con `y inventario` o `y clase`.
 
-Con al menos un CV, `y clase` ofrece **tres clases al azar** entre Guerrero, Arquero, Huaso, Mago y Ninja. Si ya tienes clase, verás tres alternativas distintas de la tuya y un cuarto botón para **conservarla**. Confirmar cualquier opción gasta un CV; abrir el selector o dejar que caduque no gasta nada ni cambia la oferta. Solo la cuenta administradora autorizada puede asignar una clase directamente en el servidor: `y clase @Martina Ninja`.
+Con al menos un CV, `y clase` ofrece **tres clases al azar** del catálogo disponible para tu cuenta. Si ya tienes clase, verás tres alternativas distintas de la tuya y un cuarto botón para **conservarla**. Confirmar cualquier opción gasta un CV; abrir el selector o dejar que caduque no gasta nada ni cambia la oferta. Solo la cuenta administradora autorizada puede asignar una clase directamente en el servidor: `y clase @Martina Ninja`.
 
 La clase aparece en la cartelera y añade tres ataques propios a los comunes. No modifica el daño, las esquivas, la XP, las probabilidades de ganar ni tus movimientos personales.
+
+Además de Guerrero, Arquero, Huaso, Mago y Ninja, puedes ser **Boxeador, Sniper, Policía o Sacerdote**. Si prefieres el humor, el catálogo incluye **Mitero**, **Pizzero**, **Cajero de Mc Donald's**, **Joven promesa ya no tan joven**, **Tulamancer**, **Adulto Rata**, **Enano**, **Otaku**, **Votante de Derecha**, **Votante de Izquierda**, **Psicólogo** y **Maestro Pokemon**. Los nombres con espacios no necesitan comillas: `y clase @Martina Joven promesa ya no tan joven`.
 
 Guerrero y Arquero usan técnicas de *World of Warcraft*: **Golpe mortal**, **Torbellino** y **Ejecutar** para Guerrero; **Disparo Arcano**, **Multidisparo** y **Disparo explosivo** para Arquero. Ninja usa tres técnicas del equipo 7 de *Naruto*: **Rasenshuriken** de Naruto, **Raikiri** de Kakashi y **Ōkashō** (golpe de la flor de cerezo) de Sakura.
 
