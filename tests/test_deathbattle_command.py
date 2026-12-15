@@ -63,6 +63,12 @@ class FakeHistoryCollection:
         return SimpleNamespace(matched_count=0 if inserted else 1,
                                upserted_id=doc_id if inserted else None)
 
+    def find(self, query, fields, *, sort):
+        rows = [row for row in self.documents.values()
+                if row['scope'] == query['scope'] and any(
+                    all(_dig(row, k) == v for k, v in clause.items()) for clause in query['$or'])]
+        return reversed(rows) if sort[0][1] == -1 else iter(rows)
+
     def count_documents(self, filter):
         self.queries.append(dict(filter))
         return sum(1 for document in self.documents.values()
@@ -1877,6 +1883,52 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         closing = self.closing_embed(posters[0])
         self.assertNotIn('Historial', closing.description)
         self.assertIn('+100 XP', closing.description)
+
+    async def test_logros_y_titulo_por_servidor(self):
+        guild = self.guild()
+        ctx = await self.context('y titulo equipar Primera sangre', guild=guild)
+        await ctx.command.invoke(ctx)
+        self.signatures.update_one.assert_not_called()
+        self.assertIn('🔒', self.sent_text(ctx))
+        self.record_fight(1, 'guild:99', 'user:42', 'user:123')
+        self.record_fight(2, 'guild:98', 'user:42', 'user:123')
+        self.history.documents[2]['winner_hp'] = 1
+        ctx = await self.context('y logros <@42>', [fake_member(42, 'Ernesto')], guild=guild)
+        await ctx.command.invoke(ctx)
+        listing = ctx.send.await_args.kwargs['embed'].description
+        self.assertIn('🏅 **Primera sangre**', listing)
+        self.assertIn('🔒 **Inmortal de milagro**', listing)
+        ctx = await self.context('y titulo equipar primera sangre', guild=guild)
+        await ctx.command.invoke(ctx)
+        self.signatures.update_one.assert_called_once_with(
+            {'_id': 'guild:99:user:42'}, {'$set': {'battle_title': 'Primera sangre'}}, upsert=True)
+        self.signatures.find.return_value = [{'_id': 'guild:99:user:42', 'battle_title': 'Primera sangre'}]
+        _, posters = await self.fight_with_posters()
+        self.assertIn('🏅 Primera sangre', self.closing_embed(posters[0]).fields[0].name)
+        ctx = await self.context('y titulo quitar', guild=guild)
+        await ctx.command.invoke(ctx)
+        self.assertIsNone(self.signatures.update_one.call_args.args[1]['$set']['battle_title'])
+
+    async def test_racha_y_maldicion_ignoran_otros_rivales(self):
+        from deathbattle_honors import unlocked
+        for i in range(5):
+            self.record_fight(i, 'guild:99', 'user:123', 'user:42')
+        self.record_fight(6, 'guild:99', 'user:42', 'user:88')
+        _, posters = await self.fight_with_posters()
+        self.assertIn('rompe una racha de 5 derrotas', self.closing_embed(posters[0]).description)
+        self.assertIn('Paternidad', unlocked(self.history, 'guild:99', 'user:123'))
+        self.assertIn('Se acabó la maldición', unlocked(self.history, 'guild:99', 'user:42'))
+
+    async def test_venganza_y_ultimo_pv(self):
+        from deathbattle_honors import unlocked
+        ctx, posters = await self.fight_with_posters()
+        _, button = self.rematch_button(posters[0])
+        interaction = SimpleNamespace(user=ctx.author, message=posters[0], response=AsyncMock())
+        with self.fight_patches([Turn(1, (0, 1), 30, '{a} golpea a {d}')]):
+            await button.callback(interaction)
+        self.assertIn('Venganza de Martina', self.closing_embed(posters[1]).description)
+        self.assertEqual(unlocked(self.history, 'guild:99', 'user:123'),
+                         {'Primera sangre', 'Inmortal de milagro', 'Venganza'})
 
     async def test_registra_final_y_turnos_de_nuevas_peleas(self):
         ctx, posters = await self.fight_with_posters()

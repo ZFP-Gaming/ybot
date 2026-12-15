@@ -15,6 +15,7 @@ from pymongo.errors import PyMongoError
 from battle_card import render_battle_card
 from class_picker import ClassPicker
 from deathbattle import MAX_HP, simulate_battle
+from deathbattle_honors import HONORS, rivalry, unlocked
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
 from deathbattle_profiles import (AKATSUKI_CLASS, BATTLE_CLASSES, available_classes,
                                   battle_scope, class_offer, equipped_class, signature_key)
@@ -151,7 +152,8 @@ class RematchView(CombatLogView):
     comando `pelea`, conserva rivales, orden y reglas de XP de la pelea
     original, y no menciona a nadie ni construye comandos como texto."""
 
-    def __init__(self, cog, ctx, fighters, names, combat_log):
+    def __init__(self, cog, ctx, fighters, names, combat_log, original_winner):
+        self.original_winner = original_winner
         super().__init__(combat_log)
         self.cog = cog
         self.ctx = ctx
@@ -202,7 +204,7 @@ class RematchView(CombatLogView):
             # con XP. El registro usa el id de la nueva cartelera, único por
             # revancha.
             await self.cog._fight(self.ctx, self.fighters, names=self.names, challenger_id=interaction.user.id,
-                                  is_rematch=True)
+                                  original_winner=self.original_winner)
         except Exception:
             logger.exception('No pude iniciar la revancha de la pelea %s', self.ctx.message.id)
             try:
@@ -321,6 +323,60 @@ class DeathBattle(commands.Cog):
                                 {'$set': {'class': name}, '$inc': {'class_revision': 1}}, upsert=True)
         await ctx.send(f'{display_text(target.display_name)} ahora pelea como **{name}**.')
 
+    @commands.command()
+    async def logros(self, ctx, *, jugador=""):
+        """Consulta tus logros o los de otro miembro del servidor."""
+        member = ctx.author
+        if jugador:
+            mention = USER_MENTION.fullmatch(jugador.strip())
+            member = next((m for m in ctx.message.mentions if mention and m.id == int(mention[1])), None)
+            if member is None:
+                await ctx.send(f'Usa `{ctx.prefix}logros` o menciona a un usuario.')
+                return
+        if is_bot(member):
+            await ctx.send('Los bots no coleccionan títulos.')
+            return
+        try:
+            earned = await asyncio.to_thread(unlocked, self.history, battle_scope(ctx), f'user:{member.id}')
+        except PyMongoError:
+            await ctx.send('No pude consultar los logros. Intenta de nuevo más tarde.')
+            return
+        lines = [f'{"🏅" if name in earned else "🔒"} **{name}** · {goal}' for name, goal in HONORS.items()]
+        embed = discord.Embed(title=f'Logros de {display_text(member.display_name)} · {len(earned)}/{len(HONORS)}',
+                              description='\n'.join(lines))
+        embed.set_footer(text=f'Usa {ctx.prefix}titulo equipar <nombre> para mostrarlo en la arena.')
+        await ctx.send(embed=embed)
+
+    @commands.command()
+    async def titulo(self, ctx, *, opcion=''):
+        """Consulta, equipa o quita un título de Death Battle."""
+        scope = battle_scope(ctx)
+        key = signature_key(scope, ctx.author.id)
+        option = ' '.join(opcion.casefold().split())
+        try:
+            if not option:
+                profile = await asyncio.to_thread(self.signatures.find_one, {'_id': key}) or {}
+                title = profile.get('battle_title') or 'ninguno'
+                await ctx.send(f'Título equipado: {title}. Consulta `{ctx.prefix}logros` o usa '
+                               f'`{ctx.prefix}titulo quitar`.')
+                return
+            title = None
+            if option != 'quitar':
+                title = next((name for name in HONORS if option == 'equipar ' + name.casefold()), None)
+                if not title:
+                    await ctx.send(f'Usa `{ctx.prefix}titulo equipar <nombre>`. Ver títulos en `{ctx.prefix}logros`.')
+                    return
+                earned = await asyncio.to_thread(unlocked, self.history, scope, f'user:{ctx.author.id}')
+                if title not in earned:
+                    await ctx.send(f'🔒 {title} · {HONORS[title]}')
+                    return
+            await asyncio.to_thread(self.signatures.update_one, {'_id': key},
+                                    {'$set': {'battle_title': title}}, upsert=True)
+        except PyMongoError:
+            await ctx.send('No pude confirmar el título. Intenta de nuevo más tarde.')
+            return
+        await ctx.send(f'🏅 Título equipado: {title}' if title else 'Título retirado.')
+
     async def fight_profiles(self, scope, members):
         keys = {i: signature_key(scope, m.id) for i, m in enumerate(members)
                 if m is not None and not is_bot(m)}
@@ -365,7 +421,7 @@ class DeathBattle(commands.Cog):
 
         await self._fight(ctx, fighters, names=names, challenger_id=ctx.author.id)
 
-    async def _fight(self, ctx, fighters, *, names, challenger_id, is_rematch=False):
+    async def _fight(self, ctx, fighters, *, names, challenger_id, original_winner=None):
         """Ejecuta una pelea completa por turnos y registra el resultado.
 
         Sólo el combate original ofrece revancha. El comando se registra con
@@ -384,11 +440,14 @@ class DeathBattle(commands.Cog):
         signatures = {i: display_text(secrets.choice(p['moves'])) for i, p in profiles.items()
                       if p.get('moves') and classes.get(i) != AKATSUKI_CLASS}
         board_labels = tuple(f'{label} · {classes[i]}' if i in classes else label for i, label in enumerate(labels))
+        board_labels = tuple(f"{label} · 🏅 {profiles[i]['battle_title']}"
+                             if profiles.get(i, {}).get('battle_title') in HONORS else label
+                             for i, label in enumerate(board_labels))
         embed = scoreboard(board_labels, (MAX_HP, MAX_HP), '⚔️ Death Battle', '¡Los dos rivales entran a la arena!')
         with card:
             poster = discord.File(card, filename='deathbattle.png')
             message = await ctx.send(embed=embed, file=poster, allowed_mentions=discord.AllowedMentions.none())
-        record_id = message.id if is_rematch else ctx.message.id
+        record_id = message.id if original_winner is not None else ctx.message.id
 
         log_lines = [f'{board_labels[0]} vs. {board_labels[1]} · PV iniciales: {MAX_HP} – {MAX_HP}']
         for number, turn in enumerate(simulate_battle(), 1):
@@ -405,8 +464,8 @@ class DeathBattle(commands.Cog):
                 embed = scoreboard(board_labels, turn.hp, title, f'Turno {number} · {text}')
                 final_card = await asyncio.to_thread(render_battle_card, names, avatars, loser=1 - turn.attacker)
                 combat_log = '\n'.join([*log_lines, title])
-                if not is_rematch and any(m is not None and not is_bot(m) for m in members):
-                    view = RematchView(self, ctx, fighters, names, combat_log)
+                if original_winner is None and any(m is not None and not is_bot(m) for m in members):
+                    view = RematchView(self, ctx, fighters, names, combat_log, turn.attacker)
                     view.message = message
                 else:
                     view = CombatLogView(combat_log)
@@ -416,6 +475,8 @@ class DeathBattle(commands.Cog):
                     await message.edit(embed=embed, attachments=[poster], view=view)
                 await self.record_result(ctx, message, embed, fighters, turn.attacker,
                                          record_id=record_id, names=names, challenger_id=challenger_id,
+                                         winner_hp=turn.hp[turn.attacker],
+                                         revenge=original_winner == 1 - turn.attacker,
                                          turns=number, fled=turn.defender_fled, combat_log=combat_log)
                 if turn.defender_fled:
                     try:
@@ -435,7 +496,7 @@ class DeathBattle(commands.Cog):
             await message.edit(embed=scoreboard(board_labels, turn.hp, f'⚔️ Turno {number}', text))
 
     async def record_result(self, ctx, message, embed, fighters, winner, *,
-                            record_id, names, turns, fled, challenger_id, combat_log):
+                            record_id, names, turns, fled, challenger_id, combat_log, winner_hp, revenge):
         members = [member for _, member in fighters]
         eligible = (all(members) and not any(is_bot(m) for m in members)
                     and members[0].id != members[1].id
@@ -449,6 +510,8 @@ class DeathBattle(commands.Cog):
             'loser': participants[1 - winner],
             'final': 'huida' if fled else 'ko',
             'turns': turns,
+            'winner_hp': winner_hp,
+            'revenge': revenge,
             'poster_id': message.id,
             'combat_log': combat_log,
         }
@@ -482,6 +545,12 @@ class DeathBattle(commands.Cog):
         lines = [embed.description]
         if head_to_head is not None:
             lines.append(head_to_head)
+        if revenge:
+            lines.append(f"⚔️ ¡Venganza de {display_text(result['winner']['name'])}!")
+        if winner_hp == 1:
+            lines.append('💓 ¡Victoria agónica con 1 PV!')
+        elif winner_hp == MAX_HP:
+            lines.append('💎 ¡Intocable! Victoria sin recibir daño.')
         if reward is not None:
             lines.append(reward)
         if cv_news is not None:
@@ -535,8 +604,18 @@ class DeathBattle(commands.Cog):
         except PyMongoError:
             logger.exception('Error al consultar el historial cara a cara')
             return None
-        return (f'Historial cara a cara: {display_text(first["name"])} {wins_first} '
+        score = (f'Historial cara a cara: {display_text(first["name"])} {wins_first} '
                 f'– {wins_second} {display_text(second["name"])}')
+
+        if wins_first + wins_second >= 2:
+            try:
+                leader, lines = await asyncio.to_thread(
+                    rivalry, self.history, scope, first['key'], second['key'], wins_first + wins_second)
+                name = first['name'] if leader == first['key'] else second['name']
+                score = '\n'.join([score, *(line.format(name=display_text(name)) for line in lines)])
+            except PyMongoError:
+                logger.exception('No pude consultar la racha entre rivales')
+        return score
 
     async def reward_text(self, ctx, result):
         """Calcula el texto de recompensa de una victoria recién insertada.

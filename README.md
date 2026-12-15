@@ -10,11 +10,22 @@ Si el nombre no coincide con una cuenta o hay varias coincidencias, se publica c
 
 Escribe `y pelea @Martina` para desafiar a Martina tú mismo. Selecciona al usuario en las menciones de Discord: escribir `Martina` no inicia una pelea. Si el rival es un personaje, pon su nombre entre `< >`, incluso si contiene espacios: `y pelea <la pala>`. Para enfrentar a otros dos rivales, usa `y pelea @Martina @Leo`, `y pelea @ernesto <la pala>` o `y pelea <Mago Lunar> <Dragón>`. También puedes mencionar bots. `battle` y `deathbattle` funcionan igual; sustituye `y` por el prefijo configurado.
 
-Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares o iniciales, y el bot actualiza el mismo mensaje en cada turno con la jugada, el daño y la vida restante. Gana quien deje al rival en cero o lo haga huir. Si un golpe deja a un rival con entre 1 y 10 PV, tiene un 1 % de probabilidad de huir. En ese caso, el bot reacciona al mensaje con un solo emoji elegido al azar entre 😆, 😂, 🤣, 😹 y 🐔. Solo puede haber un combate a la vez por canal.
+Ambos rivales empiezan con 100 puntos de vida. La cartelera muestra sus avatares o iniciales, y el bot actualiza el mismo mensaje en cada turno con la jugada, el daño y la vida restante. Gana quien deje al rival en cero o lo haga huir. Si un golpe deja a un rival con entre 1 y 10 PV sin activar una salvación, tiene un 1 % de probabilidad de huir. En ese caso, el bot reacciona al mensaje con un solo emoji elegido al azar entre 😆, 😂, 🤣, 😹 y 🐔. Solo puede haber un combate a la vez por canal.
 
 Se sortea quién ataca primero. Para compensar esa ventaja, quien juega segundo suma **8 puntos de daño al primer golpe que acierta**. Si se lo esquivan, conserva el bono hasta acertar. Es una ventaja de un solo golpe, independiente del nivel y del historial.
 
 Cada rival puede esquivar una vez por pelea. Cada esquiva tiene un 50 % de probabilidad de preparar un contraataque para el próximo turno. Si el contraataque acierta, suma 4 puntos de daño al golpe.
+
+**Eventos especiales.** Si el defensor no esquiva, se hace una tirada para el turno. Puede haber un resbalón (2 %, pierde la acción, máximo uno por atacante), un crítico (5 %, +6 de daño antes de limitarlo a los PV restantes) o una oportunidad de salvación (5 %). Cada defensor puede salvarse una vez por pelea, de una de estas dos formas.
+
+- **Último aliento** evita un KO y deja 1 PV si antes del golpe quedaban al menos 2.
+- **Segundo aire** recupera hasta 10 PV si el golpe lo baja de 20 sin dejarlo en cero. Siempre pierde al menos 1 PV. El log muestra el daño neto.
+
+Al producirse un KO hay una tirada adicional de narración, con un 3 % de humillación y un 1 % de remate legendario.
+
+**Rivalidades.** La cartelera muestra la racha desde la segunda victoria consecutiva contra el mismo rival. A las cinco aparece **Paternidad**. Si el otro gana después de cinco o más derrotas, rompe la maldición. El duelo número 50 marca un **Clásico del servidor**. Ganar la revancha tras perder la pelea original da **Venganza**. Los combates con otros rivales no interrumpen la racha.
+
+**Logros y títulos.** Usa `y logros` o `y logros @Martina` para ver los nueve logros y sus requisitos. Cada logro desbloquea un título cosmético para la cartelera y el log. Usa `y titulo equipar Primera sangre`, `y titulo` para consultar el actual o `y titulo quitar` para retirarlo. Cada servidor o conversación privada tiene su propia colección. Se cuentan todas las modalidades del historial. Las victorias con 1 PV, sin daño y por venganza requieren los datos guardados a partir de esta versión.
 
 Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. Si tu rival se quita las pesas de los tobillos, no esperes a que toquen el suelo.
 

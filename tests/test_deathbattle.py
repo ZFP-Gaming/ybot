@@ -44,7 +44,7 @@ class TestInvariantes(unittest.TestCase):
             with self.subTest(hp=hp, tirada=tirada), patch('deathbattle.MAX_HP', hp + 18):
                 rng = Mock()
                 rng.randrange.side_effect = [1, 0, 18]  # B golpea a A por 18 PV.
-                rng.random.side_effect = [0.9, tirada]
+                rng.random.side_effect = [0.9, 0.9, tirada]
                 battle = simulate_battle(rng)
                 turn = next(battle)
                 self.assertEqual(turn.hp[0], hp)
@@ -82,7 +82,7 @@ class TestInvariantes(unittest.TestCase):
             turns = self._run(seed)
             for luchador in (0, 1):
                 esquivas = sum(1 for t in turns
-                               if t.attacker == 1 - luchador and t.damage == 0)
+                               if t.attacker == 1 - luchador and t.damage == 0 and t.event != "Resbalón")
                 self.assertLessEqual(esquivas, 1,
                                      "seed %d: luchador %d esquivó %d veces"
                                      % (seed, luchador, esquivas))
@@ -111,7 +111,7 @@ class TestInvariantes(unittest.TestCase):
         ]:
             with self.subTest(tiradas=tiradas):
                 rng = Mock()
-                rng.random.side_effect = tiradas
+                rng.random.side_effect = [*tiradas, 0.9, 0.9, 0.9]
                 # Elige siempre el primer ataque y su daño mínimo (12 PV).
                 rng.randrange.side_effect = lambda start, stop=None: 0 if stop is None else start
                 battle = simulate_battle(rng)
@@ -315,6 +315,34 @@ class TestNarrateExclusive(unittest.TestCase):
                                  frase)
                     if t.defender_fled:
                         self.assertIn("huye de la arena", frase)
+
+
+class TestEventos(unittest.TestCase):
+    def test_eventos_y_dano_neto(self):
+        for hp, roll, finish, remaining, label in [
+            (100, .01, .9, 100, 'Resbalón'),
+            (100, .03, .9, 76, 'Golpe crítico'),
+            (30, .08, .9, 22, 'Segundo aire'),
+            (18, .08, .9, 1, 'Último aliento'),
+            (18, .90, .005, 0, 'Remate legendario'),
+            (18, .90, .03, 0, 'Humillación'),
+        ]:
+            with self.subTest(label=label), patch('deathbattle.MAX_HP', hp):
+                rng = Mock()
+                rng.randrange.side_effect = [0, 0, 18]
+                rng.random.side_effect = [.9, roll, finish]
+                turn = next(simulate_battle(rng))
+                self.assertEqual(turn.hp[1], remaining)
+                self.assertEqual(turn.damage, hp - remaining)
+                self.assertIn(label, turn.narrate(('A', 'B'), ('Rayo',), exclusive=True))
+
+    def test_salvacion_y_resbalon_limitados(self):
+        for seed in range(1000):
+            turns = list(simulate_battle(random.Random(seed)))
+            for attacker in (0, 1):
+                events = [t.event for t in turns if t.attacker == attacker]
+                self.assertLessEqual(events.count('Resbalón'), 1)
+                self.assertLessEqual(sum(e.startswith(('💚', '🛡️')) for e in events), 1)
 
 
 class TestCalibracion(unittest.TestCase):

@@ -82,10 +82,11 @@ _DODGES = [
 class Turn:
     """Un turno de combate."""
 
-    __slots__ = ("attacker", "hp", "damage", "_text", "defender_fled")
+    __slots__ = ("attacker", "hp", "damage", "_text", "defender_fled", "event")
     _COUNTER_PREFIX = "¡Contraataque! "
 
-    def __init__(self, attacker, hp, damage, text, *, defender_fled=False):
+    def __init__(self, attacker, hp, damage, text, *, defender_fled=False, event=""):
+        self.event = event
         self.attacker = attacker
         self.hp = tuple(hp)
         self.damage = damage
@@ -112,6 +113,12 @@ class Turn:
         counter = self._text.startswith(self._COUNTER_PREFIX)
         prep = self._text.endswith(_PREPARE_SUFFIX)
         base = None
+        if self.event == "Resbalón":
+            attempt = f"{a} tropieza ante {d}"
+            if exclusive and class_moves:
+                move = class_moves[secrets.randbelow(len(class_moves))]
+                attempt = f"{a} usa {move} contra {d}, pero tropieza"
+            return ("¡Contraataque! " if counter else "") + f"🍌 ¡Resbalón! {attempt} (sin daño)"
         if exclusive and class_moves:
             move = class_moves[secrets.randbelow(len(class_moves))]
             if self.damage == 0:
@@ -133,6 +140,8 @@ class Turn:
         if self.damage == 0:
             return base + " (sin daño)"
         hit = "{} ({} pv de daño)".format(base, self.damage)
+        if self.event:
+            hit += f" · {self.event.format(d=d)}"
         if self.defender_fled:
             return f"{hit}. ¡{d} huye de la arena!"
         return hit
@@ -154,6 +163,8 @@ def simulate_battle(rng=None):
         rng = random
     hp = [MAX_HP, MAX_HP]
     dodged = [False, False]  # esquiva usada por luchador
+    saved = [False, False]
+    slipped = [False, False]
     counterattack = False
     current = rng.randrange(2)  # iniciativa aleatoria
     reactor = 1 - current  # el que reacciona al primer golpe
@@ -163,6 +174,9 @@ def simulate_battle(rng=None):
         defender = 1 - current
         evaded = not dodged[defender] and rng.random() < 0.15
         next_counterattack = evaded and rng.random() < 0.5
+        saved_this_turn = False
+        event = ""
+        roll = None if evaded else rng.random()
         if evaded:
             # Esquiva (una sola vez por luchador).
             dodged[defender] = True
@@ -170,6 +184,9 @@ def simulate_battle(rng=None):
             text = _pick(rng, _DODGES)
             if next_counterattack:
                 text += _PREPARE_SUFFIX
+        elif roll < 0.02 and not slipped[attacker]:
+            slipped[attacker] = True
+            damage, text, event = 0, "", "Resbalón"
         else:
             # Acción ofensiva: daño efectivo = vida perdida, sin overkill.
             text, lo, hi = _pick(rng, _ACTIONS)
@@ -177,12 +194,32 @@ def simulate_battle(rng=None):
             if not react_bonus_used and attacker == reactor:
                 bonus += _REACT_BONUS
                 react_bonus_used = True
-            damage = min(rng.randrange(lo, hi + 1) + bonus, hp[defender])
+            raw = rng.randrange(lo, hi + 1) + bonus
+            if 0.02 <= roll < 0.07:
+                raw += 6
+                event = "💥 ¡Golpe crítico! (+6 PV de daño)"
+            remaining = hp[defender] - raw
+            if not saved[defender] and 0.07 <= roll < 0.12:
+                if remaining <= 0 and hp[defender] > 1:
+                    raw = hp[defender] - 1
+                    event = "🛡️ ¡Último aliento! {d} resiste con 1 PV"
+                elif 0 < remaining < 20 <= hp[defender]:
+                    recovery = min(10, raw - 1)
+                    raw -= recovery
+                    event = "💚 Segundo aire de {d} (recupera %d PV, daño neto)" % recovery
+                saved_this_turn = saved[defender] = bool(event)
+            damage = min(raw, hp[defender])
             hp[defender] -= damage
         if counterattack:
             text = "¡Contraataque! " + text
-        defender_fled = not evaded and 0 < hp[defender] <= 10 and rng.random() < _FLEE_CHANCE
-        yield Turn(attacker, hp, damage, text, defender_fled=defender_fled)
+        defender_fled = damage > 0 and not saved_this_turn and 0 < hp[defender] <= 10 and rng.random() < _FLEE_CHANCE
+        if hp[defender] == 0:
+            finish = rng.random()
+            if finish < 0.04:
+                ending = ("🌠 ¡Remate legendario! El estadio entero queda en silencio."
+                          if finish < 0.01 else "🤡 ¡Humillación! {d} sale en el resumen de bloopers.")
+                event = " · ".join(filter(None, (event, ending)))
+        yield Turn(attacker, hp, damage, text, defender_fled=defender_fled, event=event)
         if defender_fled:
             return
         counterattack = next_counterattack
