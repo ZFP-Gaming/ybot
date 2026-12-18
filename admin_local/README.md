@@ -2,6 +2,20 @@
 
 En este PC abre **Abrir.cmd** desde Windows. Si el panel ya está activo se abre en el navegador. Para detener una instancia iniciada desde el lanzador usa Ctrl+C en su consola.
 
+## Inicio en macOS
+
+Necesitas el repositorio completo, ya que el panel importa módulos del bot. Si te falta `make`, instala las herramientas de Apple con `xcode-select --install`. Si usas Homebrew, instala uv con `brew install uv`.
+
+Configura `MONGO_URL` en el archivo `.env` de la raíz del repositorio o como variable de entorno. Desde la raíz ejecuta:
+
+```sh
+make -C admin_local run
+```
+
+Dentro de `admin_local` basta con `make`. uv prepara Python 3.11 y las dependencias en un entorno aislado. El primer arranque requiere conexión a internet.
+
+Abre http://127.0.0.1:8787/ y deja la terminal abierta. Para detener el servidor pulsa Ctrl+C. Para ejecutar las pruebas con MongoDB simulado usa `make -C admin_local test` desde la raíz.
+
 ## Inicio manual en Debian WSL
 
 Desde la raíz del repositorio, con Python 3.11 o posterior y uv instalado:
