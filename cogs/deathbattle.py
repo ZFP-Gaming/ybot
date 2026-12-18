@@ -47,6 +47,8 @@ def display_text(name):
 
 
 def resolve_fighter(argument, mentions):
+    if isinstance(argument, discord.Member):
+        return argument.display_name, argument
     name = ' '.join(argument.split())
     mention = USER_MENTION.fullmatch(name)
     if mention:
@@ -245,7 +247,7 @@ class DeathBattle(commands.Cog):
         rows = await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
         return progress(projected_xp(rows))
 
-    @commands.command(aliases=['firma', 'signature', 'signaturemove'])
+    @commands.hybrid_command(aliases=['firma', 'signature', 'signaturemove'])
     async def personalizar(self, ctx):
         """Abre el editor de tus movimientos personales de Death Battle."""
         scope, user_id = battle_scope(ctx), ctx.author.id
@@ -269,7 +271,7 @@ class DeathBattle(commands.Cog):
         names = (profile or {}).get('moves', [])
         await ctx.send(hint, view=SignatureEditor(user_id, names, slots, save))
 
-    @commands.command(aliases=['elegir'], usage='[@usuario clase]')
+    @commands.hybrid_command(aliases=['elegir'], usage='[@usuario clase]')
     async def clase(self, ctx, *, opcion=''):
         """Usa un Currículum Vitae para elegir una clase de Death Battle."""
         try:
@@ -323,11 +325,32 @@ class DeathBattle(commands.Cog):
                                 {'$set': {'class': name}, '$inc': {'class_revision': 1}}, upsert=True)
         await ctx.send(f'{display_text(target.display_name)} ahora pelea como **{name}**.')
 
+    @discord.app_commands.command(name='nivel', description='Consulta tu nivel o el de otro jugador.')
+    async def slash_nivel(self, interaction, jugador: discord.Member = None):
+        ctx = await commands.Context.from_interaction(interaction)
+        await self.nivel(ctx, *([jugador] if jugador else []))
+
+    @discord.app_commands.command(name='logros', description='Consulta tus logros o los de otro jugador.')
+    async def slash_logros(self, interaction, jugador: discord.Member = None):
+        ctx = await commands.Context.from_interaction(interaction)
+        await self.logros(ctx, jugador=jugador)
+
+    @discord.app_commands.command(name='winrate', description='Consulta el porcentaje de victorias de una cuenta o personaje.')
+    async def slash_winrate(self, interaction, jugador: discord.Member = None, personaje: str = None):
+        ctx = await commands.Context.from_interaction(interaction)
+        if jugador and personaje:
+            await ctx.send('Elige un jugador o un personaje, solo uno.')
+            return
+        target = jugador or personaje
+        await self.winrate(ctx, *([target] if target else []))
+
     @commands.command()
     async def logros(self, ctx, *, jugador=""):
         """Consulta tus logros o los de otro miembro del servidor."""
         member = ctx.author
-        if jugador:
+        if isinstance(jugador, discord.Member):
+            member = jugador
+        elif jugador:
             mention = USER_MENTION.fullmatch(jugador.strip())
             member = next((m for m in ctx.message.mentions if mention and m.id == int(mention[1])), None)
             if member is None:
@@ -347,7 +370,7 @@ class DeathBattle(commands.Cog):
         embed.set_footer(text=f'Usa {ctx.prefix}titulo equipar <nombre> para mostrarlo en la arena.')
         await ctx.send(embed=embed)
 
-    @commands.command()
+    @commands.hybrid_command()
     async def titulo(self, ctx, *, opcion=''):
         """Consulta, equipa o quita un título de Death Battle."""
         scope = battle_scope(ctx)
@@ -391,8 +414,9 @@ class DeathBattle(commands.Cog):
             return {}
         return {i: profiles[key] for i, key in keys.items() if key in profiles}
 
-    @commands.command(aliases=['deathbattle', 'pelea'], usage='@usuario o <personaje> [segundo rival]')
+    @commands.hybrid_command(name='pelea', aliases=['deathbattle', 'battle'], usage='@usuario o <personaje> [segundo rival]')
     @commands.max_concurrency(1, per=commands.BucketType.channel, wait=False)
+    @discord.app_commands.describe(rivales='Uno o dos rivales separados por espacio. Usa @usuario o <personaje>.')
     async def battle(self, ctx, *, rivales=''):
         """Desafía a un rival o enfrenta a dos: menciona usuarios o escribe <personaje>."""
         match = re.fullmatch(r'(<[^<>]+>)(?:\s+(<[^<>]+>))?', rivales.strip())
@@ -400,7 +424,11 @@ class DeathBattle(commands.Cog):
             await ctx.send(usage(ctx))
             return
         try:
-            fighters = [resolve_battle_rival(token, ctx.message.mentions)
+            mentions = ctx.message.mentions
+            if getattr(ctx, 'interaction', None):
+                mentions = [member for uid in USER_MENTION.findall(rivales)
+                            if (member := ctx.guild.get_member(int(uid))) is not None]
+            fighters = [resolve_battle_rival(token, mentions)
                         for token in match.groups() if token is not None]
         except ValueError as error:
             await ctx.send(str(error))
@@ -909,7 +937,7 @@ class DeathBattle(commands.Cog):
                 return False
         return not is_bot(user)
 
-    @commands.command(aliases=['toppeleas'])
+    @commands.hybrid_command(aliases=['toppeleas'])
     async def top(self, ctx):
         """Muestra el ranking de victorias de cuentas humanas de Discord."""
         scope = battle_scope(ctx)

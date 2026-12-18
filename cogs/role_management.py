@@ -13,6 +13,12 @@ class RoleManagement(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    @discord.app_commands.command(name='ficha', description='Configura la autoconexión del bot en este servidor.')
+    @discord.app_commands.describe(accion='on para activar u off para desactivar')
+    async def slash_ficha(self, interaction, accion: str):
+        ctx = await commands.Context.from_interaction(interaction)
+        await self.summon_bot(ctx, accion=accion)
+
     @commands.command(aliases=['ficha'])
     async def summon_bot(self, ctx, *, accion=''):
         """Activa o desactiva la autoconexión persistente del bot en este servidor."""

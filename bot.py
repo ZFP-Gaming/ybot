@@ -105,7 +105,34 @@ if REDIS:
 intents = discord.Intents.all()
 intents.members = True
 
-bot = commands.Bot(command_prefix=f'{BOT_PREFIX} ', intents=intents)
+class YBot(commands.Bot):
+    async def setup_hook(self):
+        try:
+            synced = await self.tree.sync()
+        except discord.HTTPException:
+            logger.exception('Falló la sincronización de comandos. Siguen disponibles los de prefijo.')
+            return
+        logger.info('Comandos globales sincronizados: %d', len(synced))
+
+
+class YTree(discord.app_commands.CommandTree):
+    async def interaction_check(self, interaction):
+        if interaction.type != discord.InteractionType.application_command:
+            return True
+        if interaction.guild is None:
+            await interaction.response.send_message('Usa este comando en un servidor.', ephemeral=True)
+            return False
+        await interaction.response.defer()
+        if await asyncio.to_thread(check_ban, interaction.user.id):
+            await interaction.edit_original_response(content='No puedes usar este comando.')
+            return False
+        return True
+
+
+bot = YBot(
+    tree_cls=YTree, command_prefix=f'{BOT_PREFIX} ', intents=intents,
+    allowed_contexts=discord.app_commands.AppCommandContext(guild=True, dm_channel=False, private_channel=False),
+)
 bot.ficha_settings = settings
 bot.deathbattle_history = db.bot.deathbattle_history
 bot.deathbattle_signatures = db.bot.deathbattle_signatures
@@ -130,8 +157,9 @@ async def main():
         await load_extensions()
         if CHECK_MODE:
             # Smoke check: cogs and commands registered; never reach bot.start.
-            if not bot.cogs or not bot.commands:
+            if not bot.cogs or not bot.commands or not bot.tree.get_commands():
                 raise SystemExit('check failed: no cogs or commands registered')
+            print('Slash:', sorted(cmd.name for cmd in bot.tree.get_commands()))
             print('check ok')
             return
         await bot.start(TOKEN)
@@ -376,7 +404,7 @@ async def on_reaction_add(reaction, member):
     except Exception as e:
         logger.error(e)
 
-@bot.command(aliases=['karma', 'ranking'], usage='[página]')
+@bot.hybrid_command(name='karma', aliases=['karma_ranking', 'ranking'], usage='[página]')
 async def karma_ranking(ctx, *, pagina='1'):
     """Muestra el ranking de karma con botones para cambiar de página."""
     command = f'{ctx.prefix}{ctx.invoked_with}'
@@ -768,7 +796,7 @@ async def sound(ctx, effect):
         logger.error(e, exc_info=True)
         await ctx.author.send('Algo falló al reproducir el sonido. Avísame si se repite 🙏')
 
-@bot.command(name='sonidos')
+@bot.hybrid_command(name='sonidos', description='Consulta la lista de sonidos disponibles.')
 async def sound_list(ctx):
     files_directory = os.listdir(SOUND_EFFECTS_DIR)
     if not files_directory:

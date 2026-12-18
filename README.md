@@ -1,5 +1,15 @@
 # Ybot
 
+## Comandos con /
+
+Al iniciar, el bot sincroniza los comandos globales para usarlos en servidores. Los comandos de texto y sus alias siguen disponibles. Ejecuta `python bot.py --check` para ver la lista local sin conectarte a Discord.
+
+- En `/pelea` selecciona una mención o escribe `<la pala>` en **rivales**. También puedes combinar dos rivales, por ejemplo `@Martina <la pala>`.
+- Usa `/nivel`, `/logros` o `/winrate` sin opciones para consultar tu cuenta. Puedes elegir otro jugador o, en `/winrate`, escribir un personaje sin los signos `< >`.
+- Death Battle también incluye `/top`, `/clase`, `/titulo` y `/personalizar`.
+- Están disponibles `/karma`, `/sonidos`, `/ping`, `/info` y `/random`. En `/random` separa las opciones con comas.
+- Con el permiso **Administrar servidor**, usa `/ficha` con la acción `on` u `off` para configurar la autoconexión.
+
 ## Mencionar desde un canal privado
 
 Desde tu canal privado del servidor, escribe `y echo Hola @martina, ¿vienes?`. El bot busca el **nombre de usuario** en el servidor y publica el mensaje con la mención en `#general`. No hace falta seleccionar a la persona en el autocompletado ni darle acceso al canal privado. `y habla` sigue funcionando igual que `y echo`; sustituye `y` si configuraste otro prefijo.
