@@ -49,6 +49,7 @@ class SecretSanta(commands.Cog):
     @app_commands.command(name='sortear', description='Sortea el amigo secreto abierto más reciente (rol admin).')
     @app_commands.describe(test='True simula el reparto (por defecto). False envía los DM.')
     @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
     async def draw(self, interaction: discord.Interaction, test: bool = True):
         if not await self.is_admin(interaction):
             return
@@ -86,6 +87,7 @@ class SecretSanta(commands.Cog):
 
     @app_commands.command(name='reenviardm', description='Reintenta solo los DM pendientes del amigo secreto (rol admin).')
     @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
     async def retry(self, interaction: discord.Interaction, edicion: str):
         if not await self.is_admin(interaction):
             return

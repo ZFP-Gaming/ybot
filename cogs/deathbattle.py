@@ -403,6 +403,7 @@ class DeathBattle(commands.Cog):
     @commands.hybrid_command()
     @commands.guild_only()
     @commands.has_role('admin')
+    @discord.app_commands.default_permissions(administrator=True)
     async def buff(self, ctx, jugador: discord.Member = None):
         """Da +1 punto porcentual en la próxima pelea a un jugador o a alguien al azar."""
         if jugador is None:
