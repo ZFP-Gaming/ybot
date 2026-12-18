@@ -176,13 +176,14 @@ def change_santa(col, action, doc):
     col.create_index('open_for', unique=True, sparse=True)
     try:
         if action == 'create':
-            col.insert_one(dict(_id=key, guild_id=guild, edition=edition, open_for=guild, players=[]))
+            col.insert_one(dict(_id=key, guild_id=guild, edition=edition, open_for=guild, opened_at=datetime.now(timezone.utc), players=[]))
         elif action in ('close', 'open'):
             closing = action == 'close'
             guard = {'_id': key, 'pairs': {'$exists': False},
                      'open_for': guild if closing else {'$exists': False}}
             update = {'$unset': {'open_for': ''}} if closing else {
-                '$set': {'open_for': guild, 'guild_id': guild, 'edition': edition}}
+                '$set': {'open_for': guild, 'guild_id': guild, 'edition': edition,
+                         'opened_at': datetime.now(timezone.utc)}}
             if not col.update_one(guard, update).modified_count:
                 return 'El estado cambió. Actualiza la lista.', 409
         else:
