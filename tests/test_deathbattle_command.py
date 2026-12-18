@@ -1556,9 +1556,11 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
             'crowned_at': datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=90)}
         ctx = await self.run_top(guild, first)
         self.assertIn('2.50 h de campeón', ctx.send.call_args.kwargs['embed'].description)
+        self.assertNotIn('0.00 h de campeón', ctx.send.call_args.kwargs['embed'].description)
         await self.bot.get_cog('DeathBattle').set_champion(guild, second)
         ctx = await self.run_top(guild, first)
         self.assertIn('2.50 h de campeón', ctx.send.call_args.kwargs['embed'].description)
+        self.assertNotIn('0.00 h de campeón', ctx.send.call_args.kwargs['embed'].description)
 
     async def test_clases_en_cartelera_y_log_sin_mezclar_los_ataques(self):
         self.signatures.find.return_value = [

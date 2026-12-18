@@ -1058,7 +1058,9 @@ class DeathBattle(commands.Cog):
             line = f'{badge} {display_text(row["name"])}: {row["wins"]} {noun}'
             if champion is not None:
                 seconds = totals.get(row['_id'].removeprefix('user:'), 0)
-                line += f' · {seconds / 3600:.2f} h de campeón'
+                hours = round(seconds / 3600, 2)
+                if hours > 0:
+                    line += f' · {hours:.2f} h de campeón'
             lines.append(line)
         title = 'Campeonato · Death Battle' if ctx.guild is not None else 'Ranking de victorias · Death Battle'
         await send_ranking(ctx, title, lines)
