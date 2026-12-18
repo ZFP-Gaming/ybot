@@ -474,10 +474,28 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.send.assert_awaited_once_with('Elige dos rivales distintos.')
         self.assertEqual(self.history.updates, [])
 
+    async def test_pelea_slash(self):
+        ctx = await self.context('y pelea')
+        command = ctx.command
+        self.assertEqual([(p.name, p.required) for p in command.app_command.parameters],
+                         [('p1', True), ('p2', False)])
+        ctx.interaction = Mock()
+        with patch.object(command.cog, '_fight', new_callable=AsyncMock) as fight:
+            await command.callback(command.cog, ctx, p1='<Luna>')
+            self.assertEqual(fight.await_args.kwargs['names'], ('Ernesto', 'Luna'))
+            await command.callback(command.cog, ctx, p1='<Luna>', p2='<Sol>')
+            self.assertEqual(fight.await_args.kwargs['names'], ('Luna', 'Sol'))
+
+    async def test_pelea_sin_rivales(self):
+        ctx = await self.context('y battle')
+        with self.assertRaises(commands.MissingRequiredArgument) as error:
+            await ctx.command.invoke(ctx)
+        await ctx.command.cog.battle_error(ctx, error.exception)
+        ctx.send.assert_awaited_once()
+
     async def test_entradas_invalidas_no_inician_combate(self):
         rival = SimpleNamespace(id=123, display_name='Martina')
         cases = [
-            ('', ()),                          # Sin rivales.
             ('Solo', ()),                      # Nombre suelto sin corchetes.
             ('Un Nombre Dragón', ()),           # Nombres sueltos con espacios.
             ('Luna luna', ()),

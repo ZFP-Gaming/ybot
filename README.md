@@ -4,7 +4,7 @@
 
 Al iniciar, el bot sincroniza los comandos globales para usarlos en servidores. Los comandos de texto y sus alias siguen disponibles. Ejecuta `python bot.py --check` para ver la lista local sin conectarte a Discord.
 
-- En `/pelea` selecciona una mención o escribe `<la pala>` en **rivales**. También puedes combinar dos rivales, por ejemplo `@Martina <la pala>`.
+- En `/pelea`, usa una mención o `<personaje>` en **p1**. Deja **p2** vacío para desafiar a ese rival o completa ambos campos para enfrentar a dos rivales.
 - Usa `/nivel`, `/logros` o `/winrate` sin opciones para consultar tu cuenta. Puedes elegir otro jugador o, en `/winrate`, escribir un personaje sin los signos `< >`.
 - Death Battle también incluye `/top`, `/clase`, `/titulo` y `/personalizar`.
 - Están disponibles `/karma`, `/sonidos`, `/ping`, `/info` y `/random`. En `/random` separa las opciones con comas.

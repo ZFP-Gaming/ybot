@@ -453,20 +453,30 @@ class DeathBattle(commands.Cog):
 
     @commands.hybrid_command(name='pelea', aliases=['deathbattle', 'battle'], usage='@usuario o <personaje> [segundo rival]')
     @commands.max_concurrency(1, per=commands.BucketType.channel, wait=False)
-    @discord.app_commands.describe(rivales='Uno o dos rivales separados por espacio. Usa @usuario o <personaje>.')
-    async def battle(self, ctx, *, rivales=''):
-        """Desafía a un rival o enfrenta a dos: menciona usuarios o escribe <personaje>."""
-        match = re.fullmatch(r'(<[^<>]+>)(?:\s+(<[^<>]+>))?', rivales.strip())
-        if not match:
-            await ctx.send(usage(ctx))
-            return
-        try:
+    @discord.app_commands.describe(
+        p1='Menciona a un usuario o escribe <personaje>.',
+        p2='Segundo rival. Déjalo vacío para luchar contra p1.')
+    async def battle(self, ctx, *, p1: str, p2: str = None):
+        """Desafía a un rival o enfrenta a dos."""
+        if ctx.interaction:
+            tokens = [p1.strip()]
+            if p2 and p2.strip():
+                tokens.append(p2.strip())
+            if not all(re.fullmatch(r'<[^<>]+>', token) for token in tokens):
+                await ctx.send('Escribe un solo @usuario o <personaje> por campo.')
+                return
+            mentions = [member for token in tokens if (match := USER_MENTION.fullmatch(token))
+                        if (member := ctx.guild.get_member(int(match[1]))) is not None]
+        else:
+            # Con prefijo, discord.py entrega el resto del mensaje en p1.
+            match = re.fullmatch(r'(<[^<>]+>)(?:\s+(<[^<>]+>))?', p1.strip())
+            if not match:
+                await ctx.send(usage(ctx))
+                return
+            tokens = [token for token in match.groups() if token]
             mentions = ctx.message.mentions
-            if getattr(ctx, 'interaction', None):
-                mentions = [member for uid in USER_MENTION.findall(rivales)
-                            if (member := ctx.guild.get_member(int(uid))) is not None]
-            fighters = [resolve_battle_rival(token, mentions)
-                        for token in match.groups() if token is not None]
+        try:
+            fighters = [resolve_battle_rival(token, mentions) for token in tokens]
         except ValueError as error:
             await ctx.send(str(error))
             return
@@ -1073,7 +1083,7 @@ class DeathBattle(commands.Cog):
     async def battle_error(self, ctx, error):
         if isinstance(error, commands.MaxConcurrencyReached):
             await ctx.send('Ya hay un combate en este canal. Espera a que termine para iniciar otro.')
-        elif isinstance(error, commands.ArgumentParsingError):
+        elif isinstance(error, (commands.ArgumentParsingError, commands.MissingRequiredArgument)):
             await ctx.send(usage(ctx))
         else:
             raise error
