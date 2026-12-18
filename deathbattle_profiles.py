@@ -55,3 +55,10 @@ def class_offer(key, revision, current, *, user_id):
     # Reabrir el selector no vuelve a sortear las opciones del mismo CV.
     candidates = [name for name in available_classes(user_id) if name != current]
     return random.Random(f'{key}:{revision}').sample(candidates, 3)
+
+
+def grant_buff(collection, scope, user_id):
+    """Mantiene como máximo un bufo pendiente por jugador y ámbito."""
+    result = collection.update_one(
+        {'_id': signature_key(scope, user_id)}, {'$set': {'buff': True}}, upsert=True)
+    return result.upserted_id is not None or bool(result.modified_count)

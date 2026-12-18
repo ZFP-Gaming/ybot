@@ -96,13 +96,8 @@ class Turn:
     def narrate(self, names, class_moves=(), *, exclusive=False):
         """Devuelve una frase breve en español con nombres, acción y daño.
 
-        class_moves: hasta tres nombres de ataques propios de la clase del
-        atacante. Se suman equiprobablemente al pool ofensivo común con un
-        sorteo cosmético (secrets, independiente del rng de simulación):
-        con probabilidad len(class_moves)/(len(_ACTIONS)+len(class_moves))
-        la acción base se reemplaza por '{a} usa {move} contra {d}'.
-        Contraataque, daño, huida y esquivas se preservan tal cual.
-        Sin class_moves (o en esquiva) no hay sorteo y el texto es el original.
+        En la mitad de los golpes con daño se usa una técnica de clase.
+        El sorteo cosmético es independiente de la simulación.
 
         exclusive=True: si class_moves no está vacío, TODO el turno se narra
         con class_moves (sorteo secrets.randbelow(len(class_moves))), también
@@ -130,7 +125,7 @@ class Turn:
             if counter:
                 base = self._COUNTER_PREFIX + base
         elif class_moves and self.damage > 0:
-            k = secrets.randbelow(len(_ACTIONS) + len(class_moves))
+            k = secrets.randbelow(2 * len(class_moves))
             if k < len(class_moves):
                 prefix = self._COUNTER_PREFIX if counter else ""
                 base = prefix + _CLASS_MOVE_HIT.format(
@@ -224,3 +219,15 @@ def simulate_battle(rng=None):
             return
         counterattack = next_counterattack
         current = defender
+
+
+def apply_buff(turns, fighter):
+    """Convierte el 2 % de las derrotas en victorias (50 % → 51 %).
+
+    Ambos lados son simétricos. Intercambiar los papeles en toda la secuencia
+    conserva el daño, las esquivas, la huida y los PV de cada turno.
+    """
+    if turns[-1].attacker != fighter and secrets.randbelow(100) < 2:
+        for turn in turns:
+            turn.attacker = 1 - turn.attacker
+            turn.hp = turn.hp[::-1]

@@ -39,7 +39,7 @@ from bs4 import BeautifulSoup
 from faker import Faker
 from leaderboard import ranking_badge, send_pages, send_ranking
 from echo_mentions import resolve_user_mentions
-from deathbattle_profiles import battle_scope, signature_key
+from deathbattle_profiles import battle_scope, grant_buff, signature_key
 from voice_connection import ensure_voice_connection, ficha_autojoin, voice_signal_state
 
 
@@ -1019,11 +1019,20 @@ async def translate(ctx, *, query):
 @commands.cooldown(1, 7200, commands.BucketType.user)
 async def rezar(ctx):
     catolico = ctx.message.author.id
-    data = members.find_one({'id':catolico})
-    if random.randint(0,100) < 6:
-        manage_karma(catolico, 1)
-
-        await ctx.send(f'Lo lograste, eres un pan de Dios. Te ilumino con 1 karma. Tienes {data["karma"]} de karma.')
+    roll = random.randint(0, 100)
+    if roll < 6:
+        karma = manage_karma(catolico, 1)
+        await ctx.send(f'Lo lograste, eres un pan de Dios. Te ilumino con 1 karma. Tienes {karma} de karma.')
+    elif roll < 13:
+        try:
+            granted = await asyncio.to_thread(
+                grant_buff, bot.deathbattle_signatures, battle_scope(ctx), catolico)
+        except pymongo.errors.PyMongoError:
+            logger.exception('Error al guardar el bufo de rezar')
+            await ctx.send('No pude guardar tu bufo.')
+            return
+        await ctx.send('🙏 ¡Bendición! +1 punto porcentual en tu próxima Death Battle aquí.'
+                       if granted else '🙏 Ya tienes una bendición para tu próxima Death Battle aquí.')
     else:
         await ctx.send('Te falta fe hijo del diaulo, vuelve cuando aprendas a rezar.')
 

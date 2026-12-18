@@ -1498,6 +1498,50 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log.count('Yasaka no Magatama'), 2)
         self.assertNotIn('Técnica personal', log)
 
+    async def test_primer_golpe_garantizado_incluso_con_sorteo_alto(self):
+        self.signatures.find.return_value = [{'_id': 'guild:99:user:42', 'class': 'Ninja'}]
+        with patch('deathbattle.secrets.randbelow', side_effect=lambda n: n - 1):
+            await self.fight_with_posters(turns=ko_turns())
+        self.assertEqual(self.history.documents[500]['combat_log'].count('Ōkashō'), 1)
+
+    async def test_buff_solo_admin_y_objetivo_aleatorio_humano(self):
+        command = self.bot.get_command('buff')
+        member = fake_member(42, 'Ernesto')
+        ctx = await self.context('y buff', guild=self.guild(members=[member]))
+        ctx.author.roles = []
+        with self.assertRaises(commands.MissingRole):
+            await command.can_run(ctx)
+        ctx.author.roles = [SimpleNamespace(name='admin')]
+        self.assertTrue(await command.can_run(ctx))
+        ctx.guild.members = [member, SimpleNamespace(bot=True)]
+        await command.callback(command.cog, ctx)
+        self.signatures.update_one.assert_called_once_with(
+            {'_id': 'guild:99:user:42'}, {'$set': {'buff': True}}, upsert=True)
+
+    async def test_buff_solo_se_aplica_si_se_consume(self):
+        self.signatures.find.return_value = [{'_id': 'guild:99:user:123', 'buff': True}]
+        for modified, winner in [(1, 'Martina'), (0, 'Ernesto')]:
+            self.signatures.update_one.return_value.modified_count = modified
+            with patch('deathbattle.secrets.randbelow', return_value=1):
+                await self.fight_with_posters(turns=ko_turns(), message_id=600 + modified)
+            record = self.history.documents[600 + modified]
+            self.assertEqual(record['winner']['name'], winner)
+            self.assertEqual('+1 %' in record['combat_log'], bool(modified))
+
+    async def test_top_suma_reinados_y_conserva_horas_al_perder(self):
+        first, second = fake_member(42, 'Ernesto'), fake_member(123, 'Martina')
+        guild = self.guild(members=[first, second])
+        self.record_fight('a', 'guild:99', 'user:42', 'user:123', winner_name='Ernesto')
+        self.record_fight('b', 'guild:99', 'user:123', 'user:42', winner_name='Martina')
+        self.champions.documents[99] = {
+            'user_id': 42, 'champion_seconds': {'42': 3600},
+            'crowned_at': datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=90)}
+        ctx = await self.run_top(guild, first)
+        self.assertIn('2.50 h de campeón', ctx.send.call_args.kwargs['embed'].description)
+        await self.bot.get_cog('DeathBattle').set_champion(guild, second)
+        ctx = await self.run_top(guild, first)
+        self.assertIn('2.50 h de campeón', ctx.send.call_args.kwargs['embed'].description)
+
     async def test_clases_en_cartelera_y_log_sin_mezclar_los_ataques(self):
         self.signatures.find.return_value = [
             {'_id': 'guild:99:user:42', 'class': 'Ninja', 'moves': ['Remolino']},

@@ -43,7 +43,7 @@ Los ataques y las esquivas mezclan fantasía con guiños a videojuegos y anime. 
 
 Con al menos un CV, `y clase` ofrece **tres clases al azar** del catálogo disponible para tu cuenta. Si ya tienes clase, verás tres alternativas distintas de la tuya y un cuarto botón para **conservarla**. Confirmar cualquier opción gasta un CV; abrir el selector o dejar que caduque no gasta nada ni cambia la oferta. Solo la cuenta administradora autorizada puede asignar una clase directamente en el servidor: `y clase @Martina Ninja`.
 
-La clase aparece en la cartelera y añade tres ataques propios a los comunes. No modifica el daño, las esquivas, la XP, las probabilidades de ganar ni tus movimientos personales.
+El primer golpe con daño de cada jugador con clase usa una de sus tres técnicas. Los siguientes tienen un 50 % de probabilidad de usar una técnica de clase. No modifica el daño, las esquivas, la XP, las probabilidades de ganar ni tus movimientos personales.
 
 Además de Guerrero, Arquero, Huaso, Mago y Ninja, puedes ser **Boxeador, Sniper, Policía o Sacerdote**. Si prefieres el humor, el catálogo incluye **Mitero**, **Pizzero**, **Cajero de Mc Donald's**, **Joven promesa ya no tan joven**, **Tulamancer**, **Adulto Rata**, **Enano**, **Otaku**, **Votante de Derecha**, **Votante de Izquierda**, **Psicólogo**, **Maestro Pokemon**, **Mecánico**, **Viejo loco**, **Terraplanista** y **Egirl**. Los nombres con espacios no necesitan comillas: `y clase @Martina Viejo loco`.
 
@@ -60,6 +60,12 @@ Cualquiera que vea la cartelera final puede pulsar **Ver log de combate** para l
 Si participó al menos una persona, cualquiera de los combatientes humanos puede pulsar **Revancha** durante cinco minutos para repetir el cruce una sola vez. La revancha tiene su propio log, pero no permite pedir otra revancha. Se mantienen las reglas de XP del duelo original: repetir una exhibición no la convierte en un duelo con premio.
 
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
+
+Con el rol `admin`, usa `y buff @usuario` o `/buff` para dar un bufo. Sin destinatario se elige una persona al azar del servidor. El bufo sube la probabilidad de victoria del 50 % al 51 % en la próxima pelea aquí, incluida una revancha. No se acumula. Si ambos tienen bufo, se consumen los dos y quedan al 50 %.
+
+Cada dos horas puedes usar `y rezar`. De 101 resultados posibles, 6 dan karma y 7 dan el mismo bufo.
+
+El ranking del servidor suma las horas de todos los reinados registrados, incluido el actual. Para campeones antiguos sin fecha de coronación, el contador empieza al consultar el ranking por primera vez.
 
 `y top` (o `y toppeleas`) muestra al campeón del servidor primero con 👑. Si aún no hay campeón, el bot corona a la cuenta humana del servidor con más victorias al consultar el ranking o al terminar la próxima pelea.
 

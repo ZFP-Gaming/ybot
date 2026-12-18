@@ -14,11 +14,11 @@ from pymongo.errors import PyMongoError
 
 from battle_card import render_battle_card
 from class_picker import ClassPicker
-from deathbattle import MAX_HP, simulate_battle
+from deathbattle import MAX_HP, apply_buff, simulate_battle
 from deathbattle_honors import HONORS, rivalry, unlocked
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
 from deathbattle_profiles import (AKATSUKI_CLASS, BATTLE_CLASSES, available_classes,
-                                  battle_scope, class_offer, equipped_class, signature_key)
+                                  battle_scope, class_offer, equipped_class, grant_buff, signature_key)
 from leaderboard import send_ranking
 from level_card import level_embed
 from signature_editor import SignatureEditor
@@ -400,6 +400,42 @@ class DeathBattle(commands.Cog):
             return
         await ctx.send(f'🏅 Título equipado: {title}' if title else 'Título retirado.')
 
+    @commands.hybrid_command()
+    @commands.guild_only()
+    @commands.has_role('admin')
+    async def buff(self, ctx, jugador: discord.Member = None):
+        """Da +1 punto porcentual en la próxima pelea a un jugador o a alguien al azar."""
+        if jugador is None:
+            candidates = [m for m in ctx.guild.members if not is_bot(m)]
+            if not candidates:
+                await ctx.send('No hay jugadores disponibles.')
+                return
+            jugador = secrets.choice(candidates)
+        if is_bot(jugador):
+            await ctx.send('Solo puedes dar bufos a jugadores humanos.')
+            return
+        try:
+            granted = await asyncio.to_thread(grant_buff, self.signatures, battle_scope(ctx), jugador.id)
+        except PyMongoError:
+            logger.exception('Error al guardar el bufo')
+            await ctx.send('No pude guardar el bufo.')
+            return
+        name = display_text(jugador.display_name)
+        await ctx.send(f'✨ {name} recibe +1 punto porcentual en su próxima pelea aquí.'
+                       if granted else f'{name} ya tiene un bufo pendiente.')
+
+    async def consume_buffs(self, profiles):
+        active = set()
+        for i, profile in profiles.items():
+            if profile.get('buff'):
+                # Solo una pelea puede reclamar el bufo, incluso en canales distintos.
+                result = await asyncio.to_thread(
+                    self.signatures.update_one, {'_id': profile['_id'], 'buff': True},
+                    {'$unset': {'buff': ''}})
+                if result.modified_count:
+                    active.add(i)
+        return active
+
     async def fight_profiles(self, scope, members):
         keys = {i: signature_key(scope, m.id) for i, m in enumerate(members)
                 if m is not None and not is_bot(m)}
@@ -477,11 +513,21 @@ class DeathBattle(commands.Cog):
             message = await ctx.send(embed=embed, file=poster, allowed_mentions=discord.AllowedMentions.none())
         record_id = message.id if original_winner is not None else ctx.message.id
 
+        active = await self.consume_buffs(profiles)
+        turns = list(simulate_battle())
+        if len(active) == 1:
+            apply_buff(turns, next(iter(active)))
+        board_labels = tuple(label + ' · ✨ +1 %' if i in active else label
+                             for i, label in enumerate(board_labels))
+        first_hit = set(classes)
         log_lines = [f'{board_labels[0]} vs. {board_labels[1]} · PV iniciales: {MAX_HP} – {MAX_HP}']
-        for number, turn in enumerate(simulate_battle(), 1):
+        for number, turn in enumerate(turns, 1):
             await asyncio.sleep(2)
             attacker_class = classes.get(turn.attacker)
-            text = turn.narrate(labels, BATTLE_CLASSES.get(attacker_class, ()), exclusive=attacker_class == AKATSUKI_CLASS)
+            exclusive = attacker_class == AKATSUKI_CLASS or (turn.damage > 0 and turn.attacker in first_hit)
+            text = turn.narrate(labels, BATTLE_CLASSES.get(attacker_class, ()), exclusive=exclusive)
+            if turn.damage:
+                first_hit.discard(turn.attacker)
             if turn.damage and turn.attacker in signatures:
                 move = signatures.pop(turn.attacker)
                 text = f'✨ {labels[turn.attacker]} usa **{move}**. {text}'
@@ -781,13 +827,28 @@ class DeathBattle(commands.Cog):
 
         return await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
 
+    @staticmethod
+    def champion_seconds(state, now):
+        """Suma el reinado en curso sin modificar los totales ya cerrados."""
+        totals = dict(state.get('champion_seconds', {}))
+        start = state.get('crowned_at') or state.get('tracked_since')
+        if start:
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            key = str(state['user_id'])
+            totals[key] = totals.get(key, 0) + max(0, (now - start).total_seconds())
+        return totals
+
     async def set_champion(self, guild, member, *, streak=None):
         """Registra al campeón con la marca de su coronación y reinicia
         cualquier racha de retador heredada del titular anterior."""
+        state = await asyncio.to_thread(self.champions.find_one, {'_id': guild.id})
+        now = datetime.now(timezone.utc)
         await asyncio.to_thread(
             self.champions.update_one, {'_id': guild.id},
             {'$set': {'user_id': member.id,
-                      'crowned_at': datetime.now(timezone.utc),
+                      'crowned_at': now,
+                      'champion_seconds': self.champion_seconds(state or {}, now),
                       'streak': streak}},
             upsert=True)
 
@@ -943,12 +1004,20 @@ class DeathBattle(commands.Cog):
         scope = battle_scope(ctx)
         warning = None
         champion = None
+        totals = {}
         try:
             async with self._result_locks[scope]:
                 rows = await self.ranking_rows(scope)
                 if rows and ctx.guild is not None:
                     champion = await self.current_champion(ctx.guild, rows)
                     if champion is not None:
+                        state = await asyncio.to_thread(self.champions.find_one, {'_id': ctx.guild.id})
+                        now = datetime.now(timezone.utc)
+                        if not state.get('crowned_at') and not state.get('tracked_since'):
+                            # El primer ranking inicia el contador antiguo sin renovar la protección.
+                            await asyncio.to_thread(self.champions.update_one, {'_id': ctx.guild.id},
+                                                    {'$set': {'tracked_since': now}})
+                        totals = self.champion_seconds(state, now)
                         rows.sort(key=lambda row: row['_id'] != f'user:{champion.id}')
                         warning = await self.sync_champion_role(ctx.guild, champion)
         except PyMongoError:
@@ -975,7 +1044,11 @@ class DeathBattle(commands.Cog):
             noun = 'victoria' if row['wins'] == 1 else 'victorias'
             leader = position == 1 if ctx.guild is None else row['_id'] == crowned_key
             badge = '👑' if leader else '🔴'
-            lines.append(f'{badge} {display_text(row["name"])}: {row["wins"]} {noun}')
+            line = f'{badge} {display_text(row["name"])}: {row["wins"]} {noun}'
+            if champion is not None:
+                seconds = totals.get(row['_id'].removeprefix('user:'), 0)
+                line += f' · {seconds / 3600:.2f} h de campeón'
+            lines.append(line)
         title = 'Campeonato · Death Battle' if ctx.guild is not None else 'Ranking de victorias · Death Battle'
         await send_ranking(ctx, title, lines)
         if warning:
