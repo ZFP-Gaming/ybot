@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ybot · Administración</title><link rel="stylesheet" href="/static/style.css">
+<body data-token="{{ token }}">
+<aside><strong><b>Y</b> Ybot</strong>
+{% for k,s in sections.items() %}
+{% if loop.index in [1,5,8,11] %}<small>{{ {1:'Comunidad',5:'Economía',8:'Death Battle',11:'Sistema'}[loop.index] }}</small>{% endif %}
+<a href="#{{ k }}">{{ s[0] }}</a>
+{% endfor %}
+</aside>
+<main>
+<header><span>Administración / <code id="key"></code></span><span>● &nbsp; Local · MongoDB / bot</span></header>
+<div class="bar"><h1 id="title"></h1><button id="add" class="primary">＋ Nuevo registro</button></div>
+<section>
+<form class="bar" id="search"><input type="search" id="query" maxlength="100" placeholder="Buscar por nombre, ID o valor" aria-label="Buscar"><button>Buscar</button><button type="button" id="refresh">Actualizar</button></form>
+<p id="status" role="status"></p>
+<div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+<footer><span id="count"></span><button id="prev">Anterior</button><button id="next">Siguiente</button></footer>
+</section>
+<p>Los cambios se guardan en la base del bot. Las acciones de Discord, como asignar roles, se gestionan aparte.</p>
+</main>
+<dialog><form id="editor"><div class="bar"><h2></h2><button type="button" id="close">Cerrar</button></div>
+<p id="hint"></p><div id="fields"></div>
+<textarea id="raw" rows="18" hidden aria-label="JSON extendido"></textarea>
+<button type="button" id="toggle">Editar JSON</button>
+<p role="alert" id="error"></p>
+<footer><button type="button" id="remove">Eliminar</button><button class="primary">Guardar cambios</button></footer>
+</form></dialog>
+<script src="/static/app.js"></script></body></html>

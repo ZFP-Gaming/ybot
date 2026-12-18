@@ -1,0 +1,303 @@
+const $ = s => document.querySelector(s)
+const labels = {id:'ID de usuario',name:'Nombre',description:'Descripción',karma:'Karma',points:'Puntos',
+  updated_at:'Actualización',author:'Autor',user:'Usuario',effect:'Efecto',finished_at:'Fecha',
+  'winner.name':'Ganador','loser.name':'Perdedor',class:'Clase',cv:'CV',moves:'Firmas',turns:'Turnos',
+  user_id:'Campeón',crowned_at:'Coronación',streak:'Racha',enabled:'Activo',value:'Valor',_id:'Clave'}
+const title = k => labels[k] || k[0].toUpperCase()+k.slice(1)
+const dialog = $('dialog'), raw = $('#raw')
+let key, page, sort, asc, term, template, current, sequence=0, fields, profiles
+function element(parent, tag, text=''){
+  const node=document.createElement(tag)
+  node.textContent=text
+  parent.append(node)
+  return node
+}
+function display(v){
+  if(v==null) return '—'
+  if(typeof v==='boolean') return v?'Sí':'No'
+  if(typeof v!=='object') return String(v)
+  if(v.$date) return new Date(Number(v.$date.$numberLong)).toLocaleString('es-CL')
+  if(Array.isArray(v)) return v.map(display).join(', ')
+  return v.$numberLong ?? v.$numberInt ?? v.$numberDouble ?? v.$oid ?? JSON.stringify(v)
+}
+function navigate(){
+  const link=[...document.links].find(a=>a.hash===location.hash)||$('aside a')
+  $('a.active')?.classList.remove('active')
+  link.classList.add('active')
+  key=link.hash.slice(1)
+  const signatures=key==='deathbattle_signatures'
+  document.body.classList.toggle('profiles', signatures)
+  $('#query').placeholder=signatures?'Buscar jugador, ID, clase o movimiento':'Buscar por nombre, ID o valor'
+  $('#add').textContent=signatures?'＋ Nuevo perfil':'＋ Nuevo registro'
+  $('#key').textContent=key
+  $('#title').textContent=link.textContent
+  dialog.close()
+  page=0
+  asc=false
+  term=sort=$('#query').value=''
+  load()
+}
+async function load(message=''){
+  const id=++sequence
+  $('thead').replaceChildren()
+  $('tbody').replaceChildren()
+  $('#status').textContent='Consultando MongoDB…'
+  $('#count').textContent=''
+  $('#next').disabled=$('#prev').disabled=$('#add').disabled=true
+  try{
+    const params=new URLSearchParams({page,sort,asc:asc?'1':'',q:term})
+    const response=await fetch('/data/'+key+'?'+params)
+    if(!response.ok) throw Error()
+    const result=await response.json()
+    if(id!==sequence) return
+    const {total,columns,rows}=result
+    if(!rows.length && page){page--;return load(message)}
+    template=result.template
+    profiles=result.profiles
+    $('#add').disabled=false
+    $('#status').textContent=message || (total?'':term?'Sin coincidencias.':'Aún no hay registros.')
+    const head=element($('thead'),'tr')
+    for(const field of columns){
+      const caption=profiles?({_id:'Jugador',moves:'Movimientos',battle_title:'Título'}[field]||title(field)):title(field)
+      const b=element(element(head,'th'),'button',caption+(sort===field?(asc?' ↑':' ↓'):' ↕'))
+      b.onclick=()=>{asc=sort===field?!asc:false;sort=field;page=0;load()}
+    }
+    element(head,'th')
+    for(const record of rows){
+      const doc=JSON.parse(record.raw)
+      const tr=element($('tbody'),'tr')
+      for(const field of columns){
+        if(profiles){
+          profileCell(element(tr,'td'), field, doc)
+          continue
+        }
+        const value=display(field.split('.').reduce((v,k)=>v?.[k],doc))
+        element(tr,'td',value).title=value
+      }
+      element(element(tr,'td'),'button','Editar').onclick=()=>openEditor(record)
+    }
+    $('#count').textContent=total?(page*20+1)+'–'+(page*20+rows.length)+' de '+total:'0 registros'
+    $('#prev').disabled=!page
+    $('#next').disabled=(page+1)*20>=total
+  }catch{
+    if(id===sequence) $('#status').textContent='No se pudo consultar MongoDB. Revisa la conexión y pulsa Actualizar.'
+  }
+}
+function formFields(){
+  const doc=JSON.parse(raw.value)
+  const container=$('#fields')
+  container.replaceChildren()
+  fields=[]
+  if(profiles) profileForm(container,doc)
+  else for(const [k,v] of Object.entries(doc)){
+    const label=element(container,'label',title(k))
+    const number=['$numberLong','$numberInt','$numberDouble'].find(n=>v?.[n]!=null)
+    const date=v?.$date
+    const json=!number&&!date&&typeof v!=='string'
+    const input=element(label,json||k==='description'?'textarea':'input')
+    input.value=date?new Date(Number(date.$numberLong)).toISOString():json?JSON.stringify(v,null,2):display(v)
+    if(json) input.rows=Math.min(9,input.value.split('\n').length)
+    input.readOnly=k==='_id'&&!!current
+    const initial=input.value
+    fields.push(()=>{
+      if(initial===input.value) return
+      if(number) doc[k]={[number]:input.value.trim()}
+      else if(date) doc[k]={$date:{$numberLong:String(new Date(input.value).getTime())}}
+      else doc[k]=json?JSON.parse(input.value):input.value
+    })
+  }
+  fields.push(()=>raw.value=JSON.stringify(doc,null,2))
+  raw.hidden=true
+  container.hidden=false
+  $('#toggle').textContent='Editar JSON'
+}
+function openEditor(row){
+  current=row
+  $('h2').textContent=profiles?(row?'Editar perfil':'Nuevo perfil'):(row?'Editar registro':'Nuevo registro')
+  $('#hint').textContent=key==='settings'?'Modo válido: safe o nsfw. Para ficha usa JSON con {"_id":"ficha_autojoin:ID","enabled":true}.':
+    'Fechas en formato ISO. Usa JSON extendido para añadir o quitar campos.'
+  $('#error').textContent=''
+  if(profiles) $('#hint').textContent='Los cambios de clase desde el panel no consumen CV.'
+  $('#remove').hidden=!row
+  raw.value=row?.raw??template
+  formFields()
+  dialog.showModal()
+}
+$('#toggle').onclick=()=>{
+  try{
+    $('#error').textContent=''
+    if(!raw.hidden) return formFields()
+    fields.forEach(f=>f())
+    raw.hidden=false
+    $('#fields').hidden=true
+    $('#toggle').textContent='Ver formulario'
+  }catch(e){$('#error').textContent=e instanceof ProfileError?e.message:'Revisa el formato JSON de los campos.'}
+}
+async function save(action){
+  if(action==='delete'&&!confirm('¿Eliminar definitivamente este registro de '+key+'?')) return
+  const buttons=dialog.querySelectorAll('button')
+  buttons.forEach(b=>b.disabled=true)
+  const section=key
+  try{
+    if(action!=='delete'&&raw.hidden) fields.forEach(f=>f())
+    const response=await fetch('/data/'+section,{method:'POST',
+      headers:{'Content-Type':'application/json','X-Admin':document.body.dataset.token},
+      body:JSON.stringify({action,version:current?.version,raw:action==='delete'?current.raw:raw.value})})
+    if(!response.ok){
+      $('#error').textContent=[400,409,503].includes(response.status)?await response.text():'No se pudo guardar. Recarga la página.'
+      return
+    }
+    if(section===key){dialog.close();load(action==='delete'?'Registro eliminado.':'Cambios guardados.')}
+  }catch(e){$('#error').textContent=e instanceof ProfileError?e.message:'Comprueba el JSON y la conexión al servidor.'}
+  finally{buttons.forEach(b=>b.disabled=false)}
+}
+$('#editor').onsubmit=e=>{e.preventDefault();save(current?'edit':'create')}
+$('#remove').onclick=()=>save('delete')
+$('#close').onclick=()=>dialog.close()
+$('#add').onclick=()=>openEditor(null)
+$('#search').onsubmit=e=>{e.preventDefault();term=$('#query').value;page=0;load()}
+$('#prev').onclick=()=>{page--;load()}
+$('#next').onclick=()=>{page++;load()}
+$('#refresh').onclick=()=>load()
+window.onhashchange=navigate
+
+class ProfileError extends Error {}
+
+function playerInfo(identity){
+  const [type,scope,,user]=identity.split(':')
+  const place=type==='dm'?'DM':'Servidor'
+  return {type,scope,user,place,name:profiles.names[identity]||'Sin nombre'}
+}
+
+function profileCell(cell,field,doc){
+  if(field==='_id'){
+    const player=playerInfo(doc._id)
+    element(cell,'strong',player.name)
+    element(cell,'span',player.user).className='detail'
+    element(cell,'span',player.place+' · '+player.scope).className='detail'
+  }else if(field==='moves'){
+    if(!doc.moves?.length) cell.textContent='—'
+    else for(const name of doc.moves) element(cell,'div',name)
+  }else if(field==='class'&&doc.class){
+    element(cell,'span',doc.class).className='badge'
+  }else{
+    cell.textContent=display(doc[field]??(field==='cv'?0:null))
+  }
+}
+
+function profileForm(container,doc){
+  function control(parent,caption,tag='input'){
+    const label=element(parent,'label',caption)
+    const input=element(label,tag)
+    input.setAttribute('aria-label',caption)
+    return input
+  }
+  const identity=doc._id||''
+  const player=playerInfo(identity)
+  const row=()=>{const el=element(container,'div');el.className='pair';return el}
+  let user,scope,type
+  if(current){
+    const summary=element(container,'div')
+    summary.className='player'
+    element(summary,'strong',player.name)
+    element(summary,'span','Usuario · '+player.user).className='detail'
+    element(summary,'span',player.place+' · '+player.scope).className='detail'
+  }else{
+    const known=control(container,'Jugador del historial','select')
+    known.add(new Option('Ingresar IDs manualmente',''))
+    const options=Object.entries(profiles.names).sort((a,b)=>a[1].localeCompare(b[1],'es'))
+    for(const [id,name] of options){
+      const p=playerInfo(id)
+      known.add(new Option(name+' · '+p.user+' · '+p.place+' '+p.scope,id))
+    }
+    const location=row()
+    type=control(location,'Ámbito','select')
+    type.add(new Option('Servidor','guild'))
+    type.add(new Option('Mensaje directo','dm'))
+    scope=control(location,'ID de servidor o canal')
+    user=control(container,'ID de usuario')
+    for(const input of [user,scope]){
+      input.inputMode='numeric'
+      input.required=true
+      input.pattern='[1-9][0-9]*'
+    }
+    const scopes=new Set(options.map(([id])=>playerInfo(id).scope))
+    type.value=player.type||'guild'
+    scope.value=player.scope||(scopes.size===1?[...scopes][0]:'')
+    user.value=player.user||''
+    known.onchange=()=>{
+      const p=playerInfo(known.value)
+      type.value=p.type||'guild'
+      scope.value=p.scope||''
+      user.value=p.user||''
+      refreshClass()
+    }
+    for(const input of [type,scope,user]) input.oninput=()=>{
+      known.value=''
+      refreshClass()
+    }
+  }
+  const stats=row()
+  const choice=control(stats,'Clase','select')
+  const credits=control(stats,'CV disponibles')
+  credits.type='number'
+  credits.min='0'
+  credits.step='1'
+  credits.required=true
+  credits.value=display(doc.cv??0)
+  const preview=element(container,'p')
+  preview.className='preview'
+  choice.onchange=()=>preview.textContent=profiles.classes[choice.value]?.join('  ·  ')||''
+  function refreshClass(selected=choice.value){
+    choice.replaceChildren(new Option('Sin clase',''))
+    for(const name of Object.keys(profiles.classes).sort((a,b)=>a.localeCompare(b,'es'))){
+      if(name!==profiles.exclusive||(user?.value??player.user)===profiles.owner)
+        choice.add(new Option(name,name))
+    }
+    choice.value=selected||''
+    if(choice.selectedIndex<0) choice.selectedIndex=0
+    choice.onchange()
+  }
+  refreshClass(doc.class==='Ninja Akatsuki'?profiles.exclusive:doc.class)
+  const honor=control(container,'Título equipado','select')
+  honor.add(new Option('Sin título',''))
+  for(const name of Object.keys(profiles.titles)) honor.add(new Option(name,name))
+  honor.value=doc.battle_title||''
+  const achievement=element(container,'p')
+  achievement.className='preview'
+  honor.onchange=()=>achievement.textContent=honor.value?'Logro · '+profiles.titles[honor.value]:''
+  honor.onchange()
+  const moves=[0,1].map(i=>{
+    const input=control(container,i?'Segundo movimiento':'Movimiento principal')
+    input.placeholder=i?'Opcional':'Ej. Golpe de suerte'
+    input.value=doc.moves?.[i]||''
+    const count=element(input.parentElement,'span')
+    count.className='meter'
+    input.oninput=()=>{
+      const len=Array.from(input.value.trim()).length
+      count.textContent=len+' / 60'
+      input.setCustomValidity(len>60?'Máximo 60 caracteres.':'')
+    }
+    input.oninput()
+    return input
+  })
+  element(container,'p','Deja ambos vacíos para quitar la firma. Como administrador puedes asignar títulos sin el logro y un segundo movimiento antes del nivel 50.')
+  fields.push(()=>{
+    if(!current){
+      if(![user,scope].every(input=>/^[1-9][0-9]*$/.test(input.value)))
+        throw new ProfileError('Completa ambos IDs o selecciona un jugador del historial.')
+      doc._id=type.value+':'+scope.value+':user:'+user.value
+    }
+    if(!/^[0-9]+$/.test(credits.value)) throw new ProfileError('Los CV deben ser un número entero positivo o cero.')
+    const names=moves.map(input=>input.value.trim())
+    if(!names[0]&&names[1]) throw new ProfileError('Completa primero el movimiento principal.')
+    if(names.some(name=>Array.from(name).length>60)) throw new ProfileError('Usa hasta 60 caracteres por movimiento.')
+    doc.moves=names.filter(Boolean)
+    if(display(doc.cv)!==credits.value) doc.cv={$numberLong:credits.value}
+    if(choice.value) doc.class=choice.value
+    else delete doc.class
+    if(honor.value) doc.battle_title=honor.value
+    else delete doc.battle_title
+  })
+}
+navigate()

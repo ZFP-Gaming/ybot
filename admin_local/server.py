@@ -1,0 +1,239 @@
+import hashlib
+import os
+import re
+import secrets
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from bson import BSON, ObjectId, json_util
+from bson.errors import BSONError
+from dotenv import load_dotenv
+from flask import Flask, abort, jsonify, render_template, request
+from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError, PyMongoError
+from waitress import serve
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deathbattle_profiles import BATTLE_CLASSES, AKATSUKI_CLASS, AKATSUKI_USER_ID, available_classes
+from deathbattle_honors import HONORS
+
+BASE = 'http://127.0.0.1:8787'
+# Etiqueta, columnas y plantilla para altas.
+SECTIONS = {
+    'members': ('Miembros', 'id name karma description', dict(id=0, name='', karma=0, description='')),
+    'actions': ('Acciones de karma', 'author user updated_at', dict(author=0, user=0, updated_at=datetime.now(timezone.utc))),
+    'intros': ('Entradas de voz', 'id effect', dict(id=0, effect='')),
+    'uncles': ('Tíos', 'id name points', dict(id=0, name='', points=0)),
+    'inv': ('Inventarios', 'id monedas madera roca mineral', dict(id=0, monedas=0, madera=0, roca=0, mineral=0)),
+    'objetos': ('Objetos', 'nombre elemento daño', {'nombre':'', 'elemento':'', 'daño':0}),
+    'exp': ('Experiencia', 'id exp', dict(id=0, exp=0)),
+    'deathbattle_signatures': ('Perfiles y firmas', '_id class cv moves battle_title', dict(cv=0, moves=[])),
+    'deathbattle_history': ('Combates', 'finished_at winner.name loser.name final turns', dict(_id=0, scope='guild:0', winner={'name':'','key':''}, loser={'name':'','key':''}, finished_at=datetime.now(timezone.utc))),
+    'deathbattle_champions': ('Campeones', '_id user_id crowned_at streak', dict(_id=0, user_id=0, crowned_at=datetime.now(timezone.utc), streak=None)),
+    'settings': ('Configuración', 'name value _id enabled', dict(name='mode', value='safe')),
+}
+
+
+def encode(value):
+    return json_util.dumps(value, json_options=json_util.CANONICAL_JSON_OPTIONS, ensure_ascii=False, indent=2)
+
+
+def version(doc):
+    return hashlib.sha256(BSON.encode(doc)).hexdigest()
+
+
+def search(term, columns):
+    if not term:
+        return {}
+    fields = set(columns.split()) | {'_id', 'scope', 'winner.key', 'loser.key', 'poster_id', 'moves'}
+    choices = [{k: {'$regex': re.escape(term), '$options': 'i'}} for k in fields]
+    if term.isdecimal() and int(term) < 2**63:
+        choices.extend({k: int(term)} for k in fields)
+    if ObjectId.is_valid(term):
+        choices.append({'_id': ObjectId(term)})
+    return {'$or': choices}
+
+
+def validate(value):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if not k or k.startswith('$') or '.' in k:
+                raise ValueError
+            validate(v)
+    elif isinstance(value, list):
+        for v in value:
+            validate(v)
+
+
+def profile_options(db):
+    names = {}
+    projection = {'scope': 1, 'winner': 1, 'loser': 1}
+    for fight in db.deathbattle_history.find({}, projection).sort('finished_at', -1):
+        for side in ('winner', 'loser'):
+            fighter = fight.get(side) or {}
+            identity = f"{fight.get('scope')}:{fighter.get('key')}"
+            if fighter.get('name') and re.fullmatch(r'(guild|dm):[0-9]+:user:[0-9]+', identity):
+                names.setdefault(identity, fighter['name'])
+    return dict(names=names, classes=BATTLE_CLASSES, titles=HONORS,
+                exclusive=AKATSUKI_CLASS, owner=str(AKATSUKI_USER_ID))
+
+
+def check_record(key, doc):
+    def integer(n):
+        return isinstance(n, int) and not isinstance(n, bool)
+
+    for field in ('id', 'author', 'user', 'user_id', 'poster_id'):
+        if field in doc and (not integer(doc[field]) or doc[field] <= 0):
+            raise ValueError
+    for field in ('karma', 'points', 'monedas', 'madera', 'roca', 'mineral', 'cv', 'class_revision'):
+        if field in doc and not integer(doc[field]):
+            raise ValueError
+    for field in ('updated_at', 'finished_at', 'crowned_at'):
+        if field in doc and not isinstance(doc[field], datetime):
+            raise ValueError
+    if key in ('members', 'inv', 'intros', 'uncles') and 'id' not in doc:
+        raise ValueError
+    if key == 'actions' and not {'author', 'user', 'updated_at'} <= doc.keys():
+        raise ValueError
+    if key == 'settings':
+        if doc.get('name') == 'mode' and doc.get('value') not in ('safe', 'nsfw'):
+            raise ValueError
+        if 'enabled' in doc and not isinstance(doc['enabled'], bool):
+            raise ValueError
+    if key == 'deathbattle_signatures':
+        if not re.fullmatch(r'(guild|dm):[1-9][0-9]*:user:[1-9][0-9]*', doc['_id']):
+            raise ValueError
+        moves = doc.get('moves', [])
+        if not isinstance(moves, list) or len(moves) > 2 or not all(isinstance(m, str) for m in moves):
+            raise ValueError
+        doc['moves'] = [m.strip() for m in moves]
+        if any(not m or len(m) > 60 or re.search(r'[\r\n\t]', m) for m in doc['moves']):
+            raise ValueError
+        user_id = int(doc['_id'].split(':')[-1])
+        if doc.get('class') == 'Ninja Akatsuki':
+            doc['class'] = AKATSUKI_CLASS
+        if doc.get('class') is not None and doc['class'] not in available_classes(user_id):
+            raise ValueError
+        if doc.get('cv', 0) < 0 or (doc.get('battle_title') is not None and doc['battle_title'] not in HONORS):
+            raise ValueError
+    if key in ('deathbattle_history', 'deathbattle_champions'):
+        if not integer(doc['_id']) or doc['_id'] <= 0:
+            raise ValueError
+    if key == 'deathbattle_history':
+        for side in ('winner', 'loser'):
+            if not doc[side]['key'] or not doc[side]['name']:
+                raise ValueError
+        if not doc['scope'] or not doc['finished_at']:
+            raise ValueError
+
+
+def create_app(db):
+    app = Flask(__name__)
+    app.config['MAX_CONTENT_LENGTH'] = 2_000_000
+    token = secrets.token_urlsafe()
+
+    @app.before_request
+    def protect():
+        if request.host_url.rstrip('/') != BASE:
+            abort(403)
+        if request.method == 'POST' and (request.headers.get('Origin') != BASE
+                or request.headers.get('X-Admin') != token or not request.is_json):
+            abort(403)
+
+    @app.after_request
+    def headers(response):
+        response.headers.update({'Cache-Control': 'no-store', 'Content-Security-Policy':
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+        return response
+
+    @app.errorhandler(PyMongoError)
+    def failure(error):
+        if isinstance(error, DuplicateKeyError):
+            return 'Ya existe esa clave.', 409
+        return 'Error de MongoDB. Comprueba la conexión y los permisos antes de reintentar.', 503
+
+    @app.get('/')
+    def index():
+        return render_template('index.html', sections=SECTIONS, token=token)
+
+    @app.get('/data/<key>')
+    def listing(key):
+        if key not in SECTIONS:
+            abort(404)
+        _, columns, template = SECTIONS[key]
+        page = max(0, request.args.get('page', 0, type=int))
+        term = request.args.get('q', '').strip()[:100]
+        query = search(term, columns)
+        options = profile_options(db) if key == 'deathbattle_signatures' else None
+        if options and term:
+            matches = [k for k, name in options['names'].items() if term.casefold() in name.casefold()]
+            query['$or'].append({'_id': {'$in': matches}})
+        sort = request.args.get('sort')
+        if sort not in columns.split():
+            sort = '_id'
+        order = 1 if request.args.get('asc') else -1
+        sorts = [(sort, order)] + ([] if sort == '_id' else [('_id', 1)])
+        rows = db[key].find(query).sort(sorts).skip(page * 20).limit(20)
+        template = {k: datetime.now(timezone.utc) if isinstance(v, datetime) else v for k, v in template.items()}
+        return jsonify(total=db[key].count_documents(query), columns=columns.split(), profiles=options,
+                       template=encode(template), rows=[dict(raw=encode(d), version=version(d)) for d in rows])
+
+    @app.post('/data/<key>')
+    def change(key):
+        if key not in SECTIONS:
+            abort(404)
+        body = request.get_json()
+        try:
+            action = body['action']
+            doc = json_util.loads(body['raw'])
+            if not isinstance(doc, dict) or not doc:
+                raise ValueError
+            validate(doc)
+            BSON.encode(doc)
+            if '_id' in doc and type(doc['_id']) in (dict, list, bool, type(None)):
+                raise ValueError
+            col = db[key]
+            if action != 'delete':
+                check_record(key, doc)
+            if action == 'create':
+                if key == 'deathbattle_signatures':
+                    doc['class_revision'] = int(bool(doc.get('class')))
+                fields = {'members':['id'], 'inv':['id'], 'intros':['id'], 'uncles':['id'],
+                          'actions':['author','user']}.get(key, [])
+                if key == 'settings' and 'name' in doc:
+                    fields = ['name']
+                if fields and col.find_one({f: {'$eq': doc[f]} for f in fields}):
+                    return 'Ya existe ese registro.', 409
+                col.insert_one(doc)
+                return '', 204
+            if action not in ('edit', 'delete'):
+                raise ValueError
+            old = col.find_one({'_id': {'$eq': doc['_id']}})
+            if old and version(old) == body['version']:
+                guard = {'_id': old['_id'], '$expr': {'$eq': ['$$ROOT', {'$literal': old}]}}
+                if action == 'delete':
+                    if col.delete_one(guard).deleted_count:
+                        return '', 204
+                if action == 'edit' and key == 'deathbattle_signatures':
+                    doc.pop('class_revision', None)
+                    if old.get('class') != doc.get('class'):
+                        doc['class_revision'] = old.get('class_revision', 0) + 1
+                    elif 'class_revision' in old:
+                        doc['class_revision'] = old['class_revision']
+                if action == 'edit' and col.replace_one(guard, doc).matched_count:
+                    return '', 204
+            return 'El registro cambió o ya no existe. Cierra y actualiza la lista.', 409
+        except (ValueError, KeyError, TypeError, OverflowError, BSONError, RecursionError):
+            return 'Revisa el JSON, los tipos y los identificadores requeridos.', 400
+
+    return app
+
+
+if __name__ == '__main__':
+    load_dotenv(Path(__file__).resolve().parents[1] / '.env')
+    if not os.getenv('MONGO_URL'):
+        raise SystemExit('Falta MONGO_URL en .env')
+    client = MongoClient(os.environ['MONGO_URL'], serverSelectionTimeoutMS=6000)
+    print(BASE, flush=True)
+    serve(create_app(client.bot), host='127.0.0.1', port=8787)

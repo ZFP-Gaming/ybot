@@ -1,0 +1,64 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6fa;color:#1d253b;font:15px system-ui;display:grid;grid-template-columns:235px minmax(0,1fr)}
+aside{background:#181e32;color:white;min-height:100vh;padding:27px 16px}
+strong{font-size:24px;letter-spacing:-1px;margin-left:10px}
+b{display:inline-block;background:#7965fc;border-radius:10px;padding:2px 11px;margin-right:6px}
+small{display:block;font-size:11px;color:#9ba5c0;letter-spacing:1.5px;text-transform:uppercase;margin:28px 12px 8px}
+a{display:block;color:#d9def0;text-decoration:none;padding:10px 14px;border-radius:8px}
+a:hover{background:#303851}
+a.active{background:#403975;color:#fff;box-shadow:inset 3px 0 #a499ff}
+main{padding:0 4vw}
+header,.bar,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}
+header{border-bottom:1px solid #dde2ed;padding:24px 0;color:#65708b;font-size:14px}
+header span+span{color:#14725d}
+h1{margin:32px 0;font-size:32px;letter-spacing:-1px}
+section,dialog{background:white;border:1px solid #e0e3ee;border-radius:15px;box-shadow:0 4px 14px #1c274307;overflow:hidden}
+button,input,textarea{background:white;border:1px solid #d8dceb;color:inherit;border-radius:8px;padding:10px 14px;font:inherit}
+button{cursor:pointer;font-weight:550;font-size:14px}
+button:hover{background:#eeedfe}
+.primary{background:#5e49da;border-color:transparent;color:white}
+.primary:hover{background:#4832bb}
+button:disabled{opacity:.5;cursor:default}
+#search,footer{padding:18px 22px}
+input,textarea{width:100%;min-width:0}
+#query{flex:1;min-width:165px}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;font-variant-numeric:tabular-nums}
+td,th{border-block:1px solid #edf0f5;padding:13px 20px;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+th{background:#f8f9fc;color:#58627b}
+th button,td button,#toggle{padding:3px;border:none;background:transparent}
+td button,#toggle{color:#5843cf}
+tr:hover{background:#fafaff}
+footer{justify-content:flex-end}
+#count,#remove{margin-right:auto}
+p,#count{color:#65708b;font-size:14px}
+#status{margin:0 22px}
+#status:not(:empty){padding:25px 0}
+dialog{width:590px;max-height:92vh;overflow:auto;color:inherit;padding:22px 26px}
+dialog::backdrop{background:#10193280}
+dialog footer{padding:18px 0 0;border-top:1px solid #dde2ed}
+label{display:block;margin:15px 0;font-weight:550;font-size:14px}
+label input,textarea{margin-top:6px;font-weight:400}
+textarea{font:14px monospace}
+#remove,#error{color:#b12641}
+@media(max-width:800px){body{display:block}aside{min-height:auto;display:flex;align-items:center;white-space:nowrap;overflow:auto;padding:12px}strong{margin-right:14px}small{display:none}h1{font-size:24px;margin:18px 0}section{margin-top:12px}}
+
+.profiles td{white-space:normal;overflow-wrap:anywhere;padding:14px 12px}
+.profiles td:first-child{min-width:210px;padding-left:22px}
+.profiles td:nth-child(4){min-width:160px}
+.profiles td strong,.player strong{margin:0;font-size:16px;letter-spacing:0}
+.detail{display:block;font-size:12px;line-height:1.65;color:#64708b;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;background:#eeebff;color:#513cb6;padding:5px 10px;border-radius:10px;font-weight:600}
+.profiles td div+div{margin-top:5px;color:#606b87}
+.player{padding:12px 16px;background:#f4f3ff;border-radius:10px}
+.pair{display:grid;grid-template-columns:minmax(0,2fr) minmax(115px,1fr);gap:14px}
+.pair:first-of-type{grid-template-columns:1fr 2fr}
+.pair label{min-width:0;margin-bottom:0}
+.profiles select{display:block;font:inherit;font-weight:400;width:100%;padding:10px;border:1px solid #d8dceb;border-radius:8px;background:white;color:inherit;margin-top:6px}
+.profiles label{position:relative}
+.meter{position:absolute;right:2px;top:0;font-size:12px;color:#65708b;font-weight:400}
+.preview{font-size:13px;color:#5843cf;margin:7px 0}
+.preview:empty{display:none}
+.profiles dialog footer{position:sticky;bottom:-22px;background:white;padding-bottom:18px}
+@media(max-width:550px){.pair,.pair:first-of-type{grid-template-columns:1fr;gap:0}}
