@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s)
-const labels = {guild_id:'Servidor',edition:'Edición',status:'Estado',id:'ID de usuario',name:'Nombre',description:'Descripción',karma:'Karma',points:'Puntos',
+const labels = {guild_id:'Servidor',edition:'Edición',status:'Estado',id:'Usuario',name:'Nombre',description:'Descripción',karma:'Karma',points:'Puntos',
   updated_at:'Actualización',author:'Autor',user:'Usuario',effect:'Efecto',finished_at:'Fecha',
   'winner.name':'Ganador','loser.name':'Perdedor',class:'Clase',cv:'CV',moves:'Firmas',turns:'Turnos',
   user_id:'Campeón',crowned_at:'Coronación',streak:'Racha',enabled:'Activo',value:'Valor',_id:'Clave'}
@@ -50,7 +50,8 @@ async function load(message=''){
     if(!response.ok) throw Error()
     const result=await response.json()
     if(id!==sequence) return
-    const {total,columns,rows}=result
+    const {total,rows}=result
+    const columns=rows.length && !rows[0].users?result.columns:result.columns.filter(field=>field!=='name'||!['members','uncles'].includes(key))
     if(!rows.length && page){page--;return load(message)}
     template=result.template
     profiles=result.profiles
@@ -63,8 +64,13 @@ async function load(message=''){
         element(head,'th',caption)
         continue
       }
-      const b=element(element(head,'th'),'button',caption+(sort===field?(asc?' ↑':' ↓'):' ↕'))
-      b.onclick=()=>{asc=sort===field?!asc:false;sort=field;page=0;load()}
+      const th=element(head,'th')
+      const orderFields=field==='id' && !columns.includes('name') && result.columns.includes('name')?['name','id']:[field]
+      for(const column of orderFields){
+        const label=orderFields.length===1?caption:column==='id'?'ID':'Nombre'
+        const b=element(th,'button',label+(sort===column?(asc?' ↑':' ↓'):' ↕'))
+        b.onclick=()=>{asc=sort===column?!asc:false;sort=column;page=0;load()}
+      }
     }
     element(head,'th')
     for(const record of rows){
@@ -76,7 +82,12 @@ async function load(message=''){
           continue
         }
         const value=display(field.split('.').reduce((v,k)=>v?.[k],doc))
-        element(tr,'td',value).title=value
+        const fighter=key==='deathbattle_history' && doc[field.split('.')[0]]
+        if(record.users?.[field]){
+          userCell(element(tr,'td'),record.users[field],value)
+        }else if(field.endsWith('.name') && /^user:[0-9]+$/.test(fighter?.key)){
+          userCell(element(tr,'td'),fighter.name||'Sin nombre',fighter.key.slice(5))
+        }else element(tr,'td',value).title=value
       }
       const actions=element(tr,'td')
       if(key!=='secret_santa') element(actions,'button','Editar').onclick=()=>openEditor(record)
@@ -132,7 +143,8 @@ function formFields(){
       serverField(container,doc)
       continue
     }
-    const label=element(container,'label',title(k))
+    const label=element(container,'label',k==='id'?'ID de usuario':title(k))
+    if(current?.users?.[k]) element(label,'span',current.users[k]).className='detail'
     const number=['$numberLong','$numberInt','$numberDouble'].find(n=>v?.[n]!=null)
     const date=v?.$date
     const json=!number&&!date&&typeof v!=='string'
@@ -217,11 +229,16 @@ function playerInfo(identity){
   return {type,scope,user,place,name:profiles.names[identity]||'Sin nombre'}
 }
 
+function userCell(cell,name,id){
+  cell.className='user'
+  element(cell,'strong',name)
+  element(cell,'span',id).className='detail'
+}
+
 function profileCell(cell,field,doc){
   if(field==='_id'){
     const player=playerInfo(doc._id)
-    element(cell,'strong',player.name)
-    element(cell,'span',player.user).className='detail'
+    userCell(cell,player.name,player.user)
     element(cell,'span',player.place+' · '+player.scope).className='detail'
   }else if(field==='moves'){
     if(!doc.moves?.length) cell.textContent='—'

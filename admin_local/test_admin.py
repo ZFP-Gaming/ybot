@@ -103,3 +103,32 @@ def test_guilds(monkeypatch):
     assert client.get('/guilds', base_url=BASE).json == [dict(id='134687470733230080', name='Club')]
     monkeypatch.delenv('DISCORD_TOKEN')
     assert client.get('/guilds', base_url=BASE).status_code == 503
+
+
+def test_user_names():
+    db = mongomock.MongoClient().bot
+    client = create_app(db).test_client()
+    uid = 987654321012345678
+    db.members.insert_one(dict(id=uid, name='Ana'))
+    db.uncles.insert_one(dict(id=uid, name='Ani'))
+    db.deathbattle_history.insert_one(dict(scope='guild:4', winner=dict(key=f'user:{uid}', name='Luna'),
+                                          loser=dict(key='user:2', name='Luis')))
+    db.deathbattle_champions.insert_one(dict(_id=4, user_id=uid))
+    db.actions.insert_one(dict(author=uid, user=2))
+    db.actions.insert_one(dict(author=3, user=4))
+
+    def row(section, term):
+        result = client.get('/data/' + section, query_string={'q': term}, base_url=BASE).json
+        assert result['total'] == 1
+        return result['rows'][0]
+
+    for section in ('intros', 'inv', 'exp'):
+        db[section].insert_one(dict(id=uid))
+        assert row(section, 'ana')['users'] == {'id': 'Ana'}
+    assert row('members', 'Ana')['users']['id'] == 'Ana'
+    assert row('uncles', 'Ani')['users']['id'] == 'Ani'
+    assert row('deathbattle_champions', 'luna')['users']['user_id'] == 'Luna'
+    action = row('actions', 'LUIS')
+    assert action['users'] == {'author': 'Ana', 'user': 'Luis'}
+    assert json_util.loads(action['raw'])['author'] == uid
+    assert row('actions', '3')['users']['author'] == 'Sin nombre'

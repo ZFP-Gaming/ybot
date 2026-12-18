@@ -69,7 +69,14 @@ def validate(value):
             validate(v)
 
 
-def profile_options(db):
+USER_FIELDS = {
+    'members': ('id',), 'uncles': ('id',), 'intros': ('id',),
+    'inv': ('id',), 'exp': ('id',), 'actions': ('author', 'user'),
+    'deathbattle_champions': ('user_id',),
+}
+
+
+def battle_names(db):
     names = {}
     projection = {'scope': 1, 'winner': 1, 'loser': 1}
     for fight in db.deathbattle_history.find({}, projection).sort('finished_at', -1):
@@ -78,7 +85,26 @@ def profile_options(db):
             identity = f"{fight.get('scope')}:{fighter.get('key')}"
             if fighter.get('name') and re.fullmatch(r'(guild|dm):[0-9]+:user:[0-9]+', identity):
                 names.setdefault(identity, fighter['name'])
-    return dict(names=names, classes=BATTLE_CLASSES, titles=HONORS,
+    return names
+
+
+def user_names(db):
+    names = {}
+    scoped = {}
+    for identity, name in battle_names(db).items():
+        kind, scope, _, uid = identity.split(':')
+        names.setdefault(uid, name)
+        if kind == 'guild':
+            scoped[(scope, uid)] = name
+    for collection in (db.uncles, db.members):
+        for row in collection.find({}, {'id': 1, 'name': 1}):
+            if row.get('id') and row.get('name'):
+                names[str(row['id'])] = row['name']
+    return names, scoped
+
+
+def profile_options(db):
+    return dict(names=battle_names(db), classes=BATTLE_CLASSES, titles=HONORS,
                 exclusive=AKATSUKI_CLASS, owner=str(AKATSUKI_USER_ID))
 
 
@@ -221,6 +247,31 @@ def create_app(db):
         if options and term:
             matches = [k for k, name in options['names'].items() if term.casefold() in name.casefold()]
             query['$or'].append({'_id': {'$in': matches}})
+        user_fields = USER_FIELDS.get(key, ())
+        if user_fields:
+            names, scoped = user_names(db)
+            if term:
+                matches = [int(uid) for uid, name in names.items()
+                           if term.casefold() in str(name).casefold() and uid.isdecimal() and int(uid) < 2**63]
+                query['$or'].extend({field: {'$in': matches}} for field in user_fields)
+                if key == 'deathbattle_champions':
+                    query['$or'].extend({'_id': int(guild), 'user_id': int(uid)}
+                                        for (guild, uid), name in scoped.items()
+                                        if term.casefold() in str(name).casefold()
+                                        and max(int(guild), int(uid)) < 2**63)
+
+        def serialize(doc):
+            users = {}
+            for field in user_fields:
+                uid = str(doc.get(field))
+                name = names.get(uid)
+                if key == 'deathbattle_champions':
+                    name = scoped.get((str(doc['_id']), uid), name)
+                elif key in ('members', 'uncles'):
+                    name = doc.get('name') or name
+                users[field] = name or 'Sin nombre'
+            return dict(raw=encode(doc), version=version(doc), users=users)
+
         sort = request.args.get('sort')
         if sort not in columns.split():
             sort = '_id'
@@ -231,7 +282,7 @@ def create_app(db):
             rows = map(santa_summary, rows)
         template = {k: datetime.now(timezone.utc) if isinstance(v, datetime) else v for k, v in template.items()}
         return jsonify(total=db[key].count_documents(query), columns=columns.split(), profiles=options,
-                       template=encode(template), rows=[dict(raw=encode(d), version=version(d)) for d in rows])
+                       template=encode(template), rows=[serialize(d) for d in rows])
 
     @app.post('/data/<key>')
     def change(key):
