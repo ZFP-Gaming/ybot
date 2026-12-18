@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s)
-const labels = {id:'ID de usuario',name:'Nombre',description:'Descripción',karma:'Karma',points:'Puntos',
+const labels = {guild_id:'ID del servidor',edition:'Edición',status:'Estado',id:'ID de usuario',name:'Nombre',description:'Descripción',karma:'Karma',points:'Puntos',
   updated_at:'Actualización',author:'Autor',user:'Usuario',effect:'Efecto',finished_at:'Fecha',
   'winner.name':'Ganador','loser.name':'Perdedor',class:'Clase',cv:'CV',moves:'Firmas',turns:'Turnos',
   user_id:'Campeón',crowned_at:'Coronación',streak:'Racha',enabled:'Activo',value:'Valor',_id:'Clave'}
@@ -28,7 +28,7 @@ function navigate(){
   const signatures=key==='deathbattle_signatures'
   document.body.classList.toggle('profiles', signatures)
   $('#query').placeholder=signatures?'Buscar jugador, ID, clase o movimiento':'Buscar por nombre, ID o valor'
-  $('#add').textContent=signatures?'＋ Nuevo perfil':'＋ Nuevo registro'
+  $('#add').textContent=key==='secret_santa'?'＋ Abrir sorteo':signatures?'＋ Nuevo perfil':'＋ Nuevo registro'
   $('#key').textContent=key
   $('#title').textContent=link.textContent
   dialog.close()
@@ -59,6 +59,10 @@ async function load(message=''){
     const head=element($('thead'),'tr')
     for(const field of columns){
       const caption=profiles?({_id:'Jugador',moves:'Movimientos',battle_title:'Título'}[field]||title(field)):title(field)
+      if(key==='secret_santa' && !['guild_id','edition'].includes(field)){
+        element(head,'th',caption)
+        continue
+      }
       const b=element(element(head,'th'),'button',caption+(sort===field?(asc?' ↑':' ↓'):' ↕'))
       b.onclick=()=>{asc=sort===field?!asc:false;sort=field;page=0;load()}
     }
@@ -74,7 +78,18 @@ async function load(message=''){
         const value=display(field.split('.').reduce((v,k)=>v?.[k],doc))
         element(tr,'td',value).title=value
       }
-      element(element(tr,'td'),'button','Editar').onclick=()=>openEditor(record)
+      const actions=element(tr,'td')
+      if(key!=='secret_santa') element(actions,'button','Editar').onclick=()=>openEditor(record)
+      else if(doc.status!=='Sorteado'){
+        const closing=doc.status==='Abierto'
+        element(actions,'button',closing?'Cerrar inscripciones':'Reabrir').onclick=()=>{
+          openEditor(record)
+          $('h2').textContent=closing?'Cerrar inscripciones':'Reabrir inscripciones'
+          $('#hint').textContent=doc.edition+' · Servidor '+doc.guild_id+' · Se conservarán los inscritos.'
+          $('#fields').replaceChildren()
+          fields=[]
+        }
+      }
     }
     $('#count').textContent=total?(page*20+1)+'–'+(page*20+rows.length)+' de '+total:'0 registros'
     $('#prev').disabled=!page
@@ -118,7 +133,13 @@ function openEditor(row){
     'Fechas en formato ISO. Usa JSON extendido para añadir o quitar campos.'
   $('#error').textContent=''
   if(profiles) $('#hint').textContent='Los cambios de clase desde el panel no consumen CV.'
-  $('#remove').hidden=!row
+  const santa=key==='secret_santa'
+  $('#toggle').hidden=santa
+  $('#remove').hidden=!row||santa
+  if(santa){
+    $('h2').textContent='Abrir sorteo'
+    $('#hint').textContent='Una edición abierta por servidor. Usa un nombre sin espacios, como navidad2026. Los miembros se inscriben con /amigosecreto y el rol admin sortea con /sortear test:false. Por defecto, /sortear solo simula el reparto.'
+  }
   raw.value=row?.raw??template
   formFields()
   dialog.showModal()
@@ -151,7 +172,7 @@ async function save(action){
   }catch(e){$('#error').textContent=e instanceof ProfileError?e.message:'Comprueba el JSON y la conexión al servidor.'}
   finally{buttons.forEach(b=>b.disabled=false)}
 }
-$('#editor').onsubmit=e=>{e.preventDefault();save(current?'edit':'create')}
+$('#editor').onsubmit=e=>{e.preventDefault();save(!current?'create':key!=='secret_santa'?'edit':JSON.parse(current.raw).status==='Abierto'?'close':'open')}
 $('#remove').onclick=()=>save('delete')
 $('#close').onclick=()=>dialog.close()
 $('#add').onclick=()=>openEditor(null)

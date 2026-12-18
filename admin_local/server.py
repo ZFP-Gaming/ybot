@@ -31,6 +31,7 @@ SECTIONS = {
     'deathbattle_signatures': ('Perfiles y firmas', '_id class cv moves battle_title', dict(cv=0, moves=[])),
     'deathbattle_history': ('Combates', 'finished_at winner.name loser.name final turns', dict(_id=0, scope='guild:0', winner={'name':'','key':''}, loser={'name':'','key':''}, finished_at=datetime.now(timezone.utc))),
     'deathbattle_champions': ('Campeones', '_id user_id crowned_at streak', dict(_id=0, user_id=0, crowned_at=datetime.now(timezone.utc), streak=None)),
+    'secret_santa': ('Amigo secreto', 'guild_id edition status inscritos enviados', dict(guild_id='', edition='')),
     'settings': ('Configuración', 'name value _id enabled', dict(name='mode', value='safe')),
 }
 
@@ -128,6 +129,41 @@ def check_record(key, doc):
             raise ValueError
 
 
+def santa_summary(event):
+    guild, edition = event['_id'].split(':', 1)
+    status = 'Sorteado' if 'pairs' in event else 'Abierto' if 'open_for' in event else 'Cerrado'
+    return dict(guild_id=guild, edition=edition, status=status,
+                inscritos=len(event['players']), enviados=len(event.get('sent', [])))
+
+
+def change_santa(col, action, doc):
+    guild = doc.get('guild_id')
+    name = doc.get('edition')
+    if not isinstance(guild, str) or not re.fullmatch('[1-9][0-9]{0,19}', guild):
+        return 'Ingresa el ID numérico del servidor.', 400
+    if not isinstance(name, str) or not re.fullmatch(r'[\w-]{1,40}', name):
+        return 'Usa hasta 40 letras, números, guiones o guiones bajos.', 400
+    edition = name.casefold()
+    key = f'{guild}:{edition}'
+    col.create_index('open_for', unique=True, sparse=True)
+    try:
+        if action == 'create':
+            col.insert_one(dict(_id=key, guild_id=guild, edition=edition, open_for=guild, players=[]))
+        elif action in ('close', 'open'):
+            closing = action == 'close'
+            guard = {'_id': key, 'pairs': {'$exists': False},
+                     'open_for': guild if closing else {'$exists': False}}
+            update = {'$unset': {'open_for': ''}} if closing else {
+                '$set': {'open_for': guild, 'guild_id': guild, 'edition': edition}}
+            if not col.update_one(guard, update).modified_count:
+                return 'El estado cambió. Actualiza la lista.', 409
+        else:
+            return 'Acción no válida.', 400
+    except DuplicateKeyError:
+        return 'La edición ya existe o hay otro sorteo abierto en este servidor.', 409
+    return '', 204
+
+
 def create_app(db):
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = 2_000_000
@@ -175,6 +211,8 @@ def create_app(db):
         order = 1 if request.args.get('asc') else -1
         sorts = [(sort, order)] + ([] if sort == '_id' else [('_id', 1)])
         rows = db[key].find(query).sort(sorts).skip(page * 20).limit(20)
+        if key == 'secret_santa':
+            rows = map(santa_summary, rows)
         template = {k: datetime.now(timezone.utc) if isinstance(v, datetime) else v for k, v in template.items()}
         return jsonify(total=db[key].count_documents(query), columns=columns.split(), profiles=options,
                        template=encode(template), rows=[dict(raw=encode(d), version=version(d)) for d in rows])
@@ -194,6 +232,8 @@ def create_app(db):
             if '_id' in doc and type(doc['_id']) in (dict, list, bool, type(None)):
                 raise ValueError
             col = db[key]
+            if key == 'secret_santa':
+                return change_santa(col, action, doc)
             if action != 'delete':
                 check_record(key, doc)
             if action == 'create':

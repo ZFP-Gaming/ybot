@@ -66,3 +66,26 @@ def test_profiles():
     assert saved['moves'] == ['Uno', 'Dos']
     assert saved['class_revision'] == 2 and saved['extra'] == 'conservar'
     assert saved['cv'] == 1
+
+
+def test_secret_santa():
+    db = mongomock.MongoClient().bot
+    client = create_app(db).test_client()
+    token = re.search('data-token="(.*?)"', client.get('/', base_url=BASE).text)[1]
+
+    def change(action, edition='club', guild='42'):
+        return client.post('/data/secret_santa', base_url=BASE,
+                           json=dict(action=action, raw=encode(dict(guild_id=guild, edition=edition))),
+                           headers={'Origin': BASE, 'X-Admin': token}).status_code
+
+    assert change('create') == 204
+    assert change('create', 'otra') == 409
+    assert change('create', guild='43') == 204
+    assert change('close') == 204
+    assert change('open') == 204
+    db.secret_santa.update_one({'_id': '42:club'}, {'$unset': {'open_for': ''},
+                               '$set': {'pairs': {'1': 2, '2': 1}, 'players': [1, 2]}})
+    assert change('open') == 409
+    assert change('create', 'otra') == 204
+    response = client.get('/data/secret_santa', base_url=BASE)
+    assert 'Sorteado' in response.text and 'pairs' not in response.text

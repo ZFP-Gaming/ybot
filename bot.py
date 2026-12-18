@@ -122,7 +122,7 @@ class YTree(discord.app_commands.CommandTree):
         if interaction.guild is None:
             await interaction.response.send_message('Usa este comando en un servidor.', ephemeral=True)
             return False
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=interaction.data.get('name') in ('amigosecreto', 'sortear'))
         if await asyncio.to_thread(check_ban, interaction.user.id):
             await interaction.edit_original_response(content='No puedes usar este comando.')
             return False
@@ -134,6 +134,7 @@ bot = YBot(
     allowed_contexts=discord.app_commands.AppCommandContext(guild=True, dm_channel=False, private_channel=False),
 )
 bot.ficha_settings = settings
+bot.secret_santa = db.bot.secret_santa
 bot.deathbattle_history = db.bot.deathbattle_history
 bot.deathbattle_signatures = db.bot.deathbattle_signatures
 bot.deathbattle_champions = db.bot.deathbattle_champions
