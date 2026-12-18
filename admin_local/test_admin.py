@@ -89,3 +89,17 @@ def test_secret_santa():
     assert change('create', 'otra') == 204
     response = client.get('/data/secret_santa', base_url=BASE)
     assert 'Sorteado' in response.text and 'pairs' not in response.text
+
+
+def test_guilds(monkeypatch):
+    from io import BytesIO
+    client = create_app(mongomock.MongoClient().bot).test_client()
+    monkeypatch.setenv('DISCORD_TOKEN', 'fake')
+    def reply(req, timeout):
+        assert req.get_header('Authorization') == 'Bot fake'
+        return BytesIO(b'[{"id":"134687470733230080","name":"Club","owner":false}]')
+
+    monkeypatch.setattr('urllib.request.urlopen', reply)
+    assert client.get('/guilds', base_url=BASE).json == [dict(id='134687470733230080', name='Club')]
+    monkeypatch.delenv('DISCORD_TOKEN')
+    assert client.get('/guilds', base_url=BASE).status_code == 503

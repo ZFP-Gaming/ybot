@@ -1,4 +1,6 @@
 import hashlib
+import json
+import urllib.request
 import os
 import re
 import secrets
@@ -192,6 +194,20 @@ def create_app(db):
     @app.get('/')
     def index():
         return render_template('index.html', sections=SECTIONS, token=token)
+
+    @app.get('/guilds')
+    def guilds():
+        token = os.getenv('DISCORD_TOKEN')
+        if not token:
+            return jsonify([]), 503
+        req = urllib.request.Request(
+            'https://discord.com/api/v10/users/@me/guilds?limit=200',
+            headers={'Authorization': 'Bot ' + token, 'User-Agent': 'DiscordBot (https://discord.com, 1.0)'})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return jsonify([{'id': g['id'], 'name': g['name']} for g in json.load(response)])
+        except (OSError, ValueError):
+            return jsonify([]), 503
 
     @app.get('/data/<key>')
     def listing(key):

@@ -1,5 +1,5 @@
 const $ = s => document.querySelector(s)
-const labels = {guild_id:'ID del servidor',edition:'Edición',status:'Estado',id:'ID de usuario',name:'Nombre',description:'Descripción',karma:'Karma',points:'Puntos',
+const labels = {guild_id:'Servidor',edition:'Edición',status:'Estado',id:'ID de usuario',name:'Nombre',description:'Descripción',karma:'Karma',points:'Puntos',
   updated_at:'Actualización',author:'Autor',user:'Usuario',effect:'Efecto',finished_at:'Fecha',
   'winner.name':'Ganador','loser.name':'Perdedor',class:'Clase',cv:'CV',moves:'Firmas',turns:'Turnos',
   user_id:'Campeón',crowned_at:'Coronación',streak:'Racha',enabled:'Activo',value:'Valor',_id:'Clave'}
@@ -98,6 +98,29 @@ async function load(message=''){
     if(id===sequence) $('#status').textContent='No se pudo consultar MongoDB. Revisa la conexión y pulsa Actualizar.'
   }
 }
+function serverField(container, doc){
+  const label=element(container,'label','Servidor')
+  const select=element(label,'select')
+  select.add(new Option('Consultando Discord…',''))
+  select.required=true
+  let control=select
+  fields.push(()=>doc.guild_id=control.value.trim())
+  fetch('/guilds').then(response=>{
+    if(!response.ok) throw Error()
+    return response.json()
+  }).then(guilds=>{
+    if(!guilds.length) throw Error()
+    select.replaceChildren()
+    if(guilds.length>1) select.add(new Option('Selecciona un servidor',''))
+    for(const guild of guilds) select.add(new Option(guild.name+' · '+guild.id,guild.id))
+  }).catch(()=>{
+    label.textContent='No se encontraron servidores. Ingresa el ID manualmente.'
+    control=element(label,'input')
+    control.required=true
+    control.inputMode='numeric'
+    control.pattern='[1-9][0-9]{0,19}'
+  })
+}
 function formFields(){
   const doc=JSON.parse(raw.value)
   const container=$('#fields')
@@ -105,6 +128,10 @@ function formFields(){
   fields=[]
   if(profiles) profileForm(container,doc)
   else for(const [k,v] of Object.entries(doc)){
+    if(key==='secret_santa' && k==='guild_id' && !current){
+      serverField(container,doc)
+      continue
+    }
     const label=element(container,'label',title(k))
     const number=['$numberLong','$numberInt','$numberDouble'].find(n=>v?.[n]!=null)
     const date=v?.$date
