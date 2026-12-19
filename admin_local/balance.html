@@ -1,0 +1,40 @@
+<!doctype html><html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Ybot · Balance de Death Battle</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1019;color:#f5f6ff;font:16px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1100px,92%);margin:36px auto 60px}header,.line{display:flex;justify-content:space-between;align-items:center;gap:12px}
+header{border-bottom:1px solid #303748;padding-bottom:18px}b,em,a{color:#63e4c3;font-style:normal}
+header b,label{letter-spacing:2px;font:bold 13px monospace}header span{color:#ffdc94}
+h1{font-size:clamp(34px,5vw,62px);line-height:1.08;letter-spacing:-.045em;margin:34px 0 12px}
+h2{font-size:21px;margin:0 0 14px}p,small,footer{color:#b7c2d7}small{display:block}p{margin:8px 0 18px}
+section{background:#161d2b;border:1px solid #30394d;border-radius:18px;padding:clamp(16px,3vw,30px);margin-top:18px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.grid section{min-width:0}
+strong{font-size:clamp(25px,4vw,42px);letter-spacing:-.04em;display:block}.right{text-align:right;color:#b4a5ff}
+.track{display:flex;background:#aa97ff;height:16px;border-radius:6px;overflow:hidden;margin:16px 0;gap:3px}
+.track span,.col span{background:#63e4c3}.chart{display:flex;gap:5px;height:150px;margin:32px 0 12px}
+.col{flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;color:#b7c2d7;font-size:12px}
+.col span{width:100%;min-height:2px;border-radius:4px 4px 0 0;background:#aa97ff;margin-bottom:6px}
+pre,.scroll{overflow:auto}pre,input{padding:14px;color:#63e4c3;background:#0c1019;border-radius:8px;border:1px solid #30394d}
+table{border-collapse:collapse;font-size:14px}td,th{padding:10px;text-align:left;border-bottom:1px solid #30394d}td{white-space:nowrap}
+footer{font-size:13px;margin-top:24px} @media(max-width:760px){.grid{display:block}header{font-size:13px}}
+</style>
+<main><header><b>YBOT / DEATH BATTLE</b><span>Solo simulación</span></header>
+<h1>Balance de combates</h1>
+<p>En 100.000 peleas simuladas, quien atacó primero ganó el 50,25 %. La diferencia frente al 50 % fue de solo 0,25 puntos porcentuales.</p>
+<section><label>SIMULACIÓN · SIN BUFFS</label><div class="line">
+<div>Jugador 1<strong><em>49,81 %</em></strong>49.806 victorias</div>
+<div class="right">Jugador 2<strong>50,19 %</strong>50.194 victorias</div></div>
+<div class="track"><span style="width:49.806%"></span></div>
+<small>Ambos parten con 100 PV. Los jugadores representan posiciones del simulador, sin vínculo con cuentas de Discord.</small></section>
+<div class="grid"><section><h2>Duración de las peleas</h2>
+<strong>12 turnos</strong> fue la duración más frecuente (24,21 %).
+<div class="chart"><div class="col" title="7 turnos · 66 peleas"><span style="height:0.2726%"></span>7</div><div class="col" title="8 turnos · 693 peleas"><span style="height:2.8627%"></span>8</div><div class="col" title="9 turnos · 5151 peleas"><span style="height:21.2781%"></span>9</div><div class="col" title="10 turnos · 13041 peleas"><span style="height:53.8706%"></span>10</div><div class="col" title="11 turnos · 21107 peleas"><span style="height:87.1902%"></span>11</div><div class="col" title="12 turnos · 24208 peleas"><span style="height:100.0000%"></span>12</div><div class="col" title="13 turnos · 20239 peleas"><span style="height:83.6046%"></span>13</div><div class="col" title="14 turnos · 10984 peleas"><span style="height:45.3734%"></span>14</div><div class="col" title="15 turnos · 3559 peleas"><span style="height:14.7018%"></span>15</div><div class="col" title="16 turnos · 809 peleas"><span style="height:3.3419%"></span>16</div><div class="col" title="17 turnos · 131 peleas"><span style="height:0.5411%"></span>17</div><div class="col" title="18 turnos · 11 peleas"><span style="height:0.0454%"></span>18</div><div class="col" title="19 turnos · 1 peleas"><span style="height:0.0041%"></span>19</div></div><small>Turnos por combate · 0,84 % terminó por huida.</small></section>
+<section><h2>¿Conviene ajustar el motor?</h2><strong><em>Mantener</em></strong>
+<p>La tasa de victoria de quien abre está dentro del rango objetivo de 49 % a 51 %. El segundo en atacar recibe 8 puntos extra de daño en su primera acción ofensiva.</p>
+<p>El buff individual convierte el 2 % de las derrotas en victorias. Con una base de 50 %, eso da un 51 % teórico. Si ambos tienen buff, se anulan.</p></section></div>
+<section><h2>Winrate por usuario</h2><p>Historial de MongoDB pendiente. Para calcular el winrate por cuenta y detectar posibles ajustes, ejecuta en WSL desde la raíz de ybot.</p>
+        <pre>~/.venvs/ybot-admin/bin/python admin_local/balance.py</pre>
+        <small>Vuelve a abrir balance.html después de ejecutar el comando.</small></section>
+<footer>Motor local de ybot · deathbattle.py · Semilla 42 · 100.000 simulaciones · Consulta de solo lectura<br>
+Método para comparar usuarios · <a href="https://doi.org/10.1136/bmj.310.6973.170">Bland y Altman, BMJ (1995)</a> · Credibilidad 9/10</footer>
+</main></html>

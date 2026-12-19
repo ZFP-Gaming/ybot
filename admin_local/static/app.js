@@ -37,6 +37,25 @@ function navigate(){
   term=sort=$('#query').value=''
   load()
 }
+function showParticipants(doc, names){
+  const modal=element(document.body,'dialog')
+  modal.setAttribute('aria-labelledby','participants-title')
+  element(modal,'h2','Inscritos en '+doc.edition+' ('+names.length+')').id='participants-title'
+  if(names.length){
+    const list=element(modal,'ol')
+    const items=names.map(({id,name})=>{
+      const item=element(list,'li')
+      return showUser(element(item,'span'),name,id)
+    })
+    Promise.all(items).then(()=>{
+      const sorted=[...list.children].sort((a,b)=>a.textContent.localeCompare(b.textContent,'es'))
+      list.replaceChildren(...sorted)
+    })
+  }else element(modal,'p','Aún no hay inscritos.')
+  element(element(modal,'footer'),'button','Cerrar').onclick=()=>modal.close()
+  modal.onclose=()=>modal.remove()
+  modal.showModal()
+}
 async function load(message=''){
   const id=++sequence
   $('thead').replaceChildren()
@@ -83,7 +102,12 @@ async function load(message=''){
         }
         const value=display(field.split('.').reduce((v,k)=>v?.[k],doc))
         const fighter=key==='deathbattle_history' && doc[field.split('.')[0]]
-        if(record.users?.[field]){
+        if(key==='secret_santa' && field==='inscritos'){
+          const button=element(element(tr,'td'),'button',value)
+          button.title='Ver inscritos en '+doc.edition
+          button.setAttribute('aria-haspopup','dialog')
+          button.onclick=()=>showParticipants(doc,record.participants)
+        }else if(record.users?.[field]){
           userCell(element(tr,'td'),record.users[field],value)
         }else if(field.endsWith('.name') && /^user:[0-9]+$/.test(fighter?.key)){
           userCell(element(tr,'td'),fighter.name||'Sin nombre',fighter.key.slice(5))
@@ -144,7 +168,7 @@ function formFields(){
       continue
     }
     const label=element(container,'label',k==='id'?'ID de usuario':title(k))
-    if(current?.users?.[k]) element(label,'span',current.users[k]).className='detail'
+    if(current?.users?.[k]) showUser(element(label,'span'),current.users[k],display(v))
     const number=['$numberLong','$numberInt','$numberDouble'].find(n=>v?.[n]!=null)
     const date=v?.$date
     const json=!number&&!date&&typeof v!=='string'
@@ -229,9 +253,48 @@ function playerInfo(identity){
   return {type,scope,user,place,name:profiles.names[identity]||'Sin nombre'}
 }
 
+const discordCache=new Map(), pending=[]
+let activeRequests=0
+async function fetchNext(){
+  if(activeRequests>=2 || !pending.length) return
+  const {id,resolve}=pending.shift()
+  activeRequests++
+  try{
+    const response=await fetch('/discord/users/'+id,{headers:{'X-Admin':document.body.dataset.token}})
+    resolve(response.ok?await response.json():{})
+    if(!response.ok) discordCache.delete(id)
+  }catch{
+    discordCache.delete(id)
+    resolve({})
+  }finally{
+    activeRequests--
+    fetchNext()
+  }
+}
+
+async function showUser(node,name,id){
+  const unknown=!name||name==='Sin nombre'
+  node.classList.add('discord-user')
+  const caption=element(node,'span',unknown?'Usuario '+id:name)
+  if(!/^[1-9]\d{0,19}$/.test(id)) return
+  if(!discordCache.has(id)){
+    discordCache.set(id,new Promise(resolve=>pending.push({id,resolve})))
+    fetchNext()
+  }
+  const profile=await discordCache.get(id)
+  if(unknown && profile.name) caption.textContent=profile.name
+  if(profile.avatar){
+    const image=new Image(32,32)
+    image.alt=''
+    image.onerror=()=>image.remove()
+    image.src=profile.avatar
+    node.prepend(image)
+  }
+}
+
 function userCell(cell,name,id){
   cell.className='user'
-  element(cell,'strong',name)
+  showUser(element(cell,'strong'),name,id)
   element(cell,'span',id).className='detail'
 }
 
@@ -264,7 +327,7 @@ function profileForm(container,doc){
   if(current){
     const summary=element(container,'div')
     summary.className='player'
-    element(summary,'strong',player.name)
+    showUser(element(summary,'strong'),player.name,player.user)
     element(summary,'span','Usuario · '+player.user).className='detail'
     element(summary,'span',player.place+' · '+player.scope).className='detail'
   }else{

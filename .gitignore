@@ -8,3 +8,4 @@ coins_graph.png
 __pycache__/
 *.pyc
 sound_effects/
+admin_local/winrates.html

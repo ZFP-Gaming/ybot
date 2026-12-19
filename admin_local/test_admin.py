@@ -87,8 +87,31 @@ def test_secret_santa():
                                '$set': {'pairs': {'1': 2, '2': 1}, 'players': [1, 2]}})
     assert change('open') == 409
     assert change('create', 'otra') == 204
+    db.members.insert_one({'id': 1, 'name': 'Ana'})
     response = client.get('/data/secret_santa', base_url=BASE)
     assert 'Sorteado' in response.text and 'pairs' not in response.text
+    assert [r['participants'] for r in response.json['rows'] if r['participants']] == [
+        [{'id': '1', 'name': 'Ana'}, {'id': '2', 'name': None}]]
+
+
+def test_discord_user(monkeypatch):
+    from io import BytesIO
+    client = create_app(mongomock.MongoClient().bot).test_client()
+    token = re.search('data-token="(.*?)"', client.get('/', base_url=BASE).text)[1]
+    monkeypatch.setenv('DISCORD_TOKEN', 'fake')
+
+    def reply(req, timeout):
+        assert req.get_header('Authorization') == 'Bot fake'
+        assert req.full_url == 'https://discord.com/api/v10/users/42'
+        return BytesIO(b'{"username":"ana","global_name":"Ana","avatar":"abc"}')
+
+    monkeypatch.setattr('urllib.request.urlopen', reply)
+    url = '/discord/users/42'
+    assert client.get(url, base_url=BASE).status_code == 403
+    result = client.get(url, base_url=BASE, headers={'X-Admin': token})
+    assert result.json == dict(name='Ana', avatar='https://cdn.discordapp.com/avatars/42/abc.png?size=64')
+    monkeypatch.delenv('DISCORD_TOKEN')
+    assert client.get(url, base_url=BASE, headers={'X-Admin': token}).status_code == 503
 
 
 def test_guilds(monkeypatch):

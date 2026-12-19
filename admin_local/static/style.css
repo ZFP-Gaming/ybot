@@ -64,3 +64,6 @@ td.user strong,.player strong{margin:0;font-size:16px;letter-spacing:0}
 @media(max-width:550px){.pair,.pair:first-of-type{grid-template-columns:1fr;gap:0}}
 
 td.user{white-space:normal;overflow-wrap:anywhere;min-width:165px}
+.discord-user{display:flex;align-items:center;gap:9px;overflow-wrap:anywhere}
+.discord-user img{border-radius:50%;flex:none}
+li .discord-user{margin:8px 0}

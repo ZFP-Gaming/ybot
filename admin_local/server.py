@@ -5,6 +5,8 @@ import os
 import re
 import secrets
 import sys
+import time
+import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -209,7 +211,7 @@ def create_app(db):
     @app.after_request
     def headers(response):
         response.headers.update({'Cache-Control': 'no-store', 'Content-Security-Policy':
-            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+            "default-src 'self'; img-src 'self' https://cdn.discordapp.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
         return response
 
     @app.errorhandler(PyMongoError)
@@ -221,6 +223,41 @@ def create_app(db):
     @app.get('/')
     def index():
         return render_template('index.html', sections=SECTIONS, token=token)
+
+    retry_at = 0
+
+    @app.get('/discord/users/<uid>')
+    def discord_user(uid):
+        nonlocal retry_at
+        if request.headers.get('X-Admin') != token:
+            abort(403)
+        if not re.fullmatch('[1-9][0-9]{0,19}', uid):
+            abort(400)
+        bot = os.getenv('DISCORD_TOKEN')
+        if not bot or time.monotonic() < retry_at:
+            return jsonify({}), 503
+        req = urllib.request.Request(f'https://discord.com/api/v10/users/{uid}',
+            headers={'Authorization': 'Bot ' + bot, 'User-Agent': 'DiscordBot (https://discord.com, 1.0)'})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as response:
+                user = json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                retry_at = time.monotonic() + float(exc.headers.get('Retry-After', 5))
+            elif exc.code in (401, 403):
+                retry_at = time.monotonic() + 60
+            return jsonify({}), 404 if exc.code == 404 else 503
+        except (OSError, ValueError):
+            return jsonify({}), 503
+        avatar = user.get('avatar')
+        if avatar:
+            path = f'avatars/{uid}/{avatar}.png?size=64'
+        else:
+            tag = int(user.get('discriminator') or 0)
+            index = tag % 5 if tag else (int(uid) >> 22) % 6
+            path = f'embed/avatars/{index}.png'
+        return jsonify(name=user.get('global_name') or user['username'],
+                       avatar='https://cdn.discordapp.com/' + path)
 
     @app.get('/guilds')
     def guilds():
@@ -262,6 +299,12 @@ def create_app(db):
                                         and max(int(guild), int(uid)) < 2**63)
 
         def serialize(doc):
+            if key == 'secret_santa':
+                summary = santa_summary(doc)
+                guild = summary['guild_id']
+                participants = [dict(id=uid, name=scoped.get((guild, uid)) or names.get(uid))
+                                for uid in map(str, doc['players'])]
+                return dict(raw=encode(summary), version=version(summary), participants=participants)
             users = {}
             for field in user_fields:
                 uid = str(doc.get(field))
@@ -280,7 +323,7 @@ def create_app(db):
         sorts = [(sort, order)] + ([] if sort == '_id' else [('_id', 1)])
         rows = db[key].find(query).sort(sorts).skip(page * 20).limit(20)
         if key == 'secret_santa':
-            rows = map(santa_summary, rows)
+            names, scoped = user_names(db)
         template = {k: datetime.now(timezone.utc) if isinstance(v, datetime) else v for k, v in template.items()}
         return jsonify(total=db[key].count_documents(query), columns=columns.split(), profiles=options,
                        template=encode(template), rows=[serialize(d) for d in rows])
