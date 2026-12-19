@@ -405,7 +405,7 @@ class DeathBattle(commands.Cog):
     @commands.has_role('admin')
     @discord.app_commands.default_permissions(administrator=True)
     async def buff(self, ctx, jugador: discord.Member = None):
-        """Da +1 punto porcentual en la próxima pelea a un jugador o a alguien al azar."""
+        """Favorece a un jugador en su próxima pelea. Elige a alguien o déjalo al azar."""
         if jugador is None:
             candidates = [m for m in ctx.guild.members if not is_bot(m)]
             if not candidates:
@@ -422,7 +422,7 @@ class DeathBattle(commands.Cog):
             await ctx.send('No pude guardar el bufo.')
             return
         name = display_text(jugador.display_name)
-        await ctx.send(f'✨ {name} recibe +1 punto porcentual en su próxima pelea aquí.'
+        await ctx.send(f'✨ {name} ha sido favorecido.'
                        if granted else f'{name} ya tiene un bufo pendiente.')
 
     async def consume_buffs(self, profiles):
