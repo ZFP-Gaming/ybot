@@ -39,24 +39,97 @@ function navigate(){
 }
 function showParticipants(doc, names){
   const modal=element(document.body,'dialog')
+  modal.className='participants'
   modal.setAttribute('aria-labelledby','participants-title')
-  element(modal,'h2','Inscritos en '+doc.edition+' ('+names.length+')').id='participants-title'
-  if(names.length){
-    const list=element(modal,'ol')
-    const items=names.map(({id,name})=>{
+  const heading=element(modal,'h2','Inscritos')
+  heading.id='participants-title'
+  const count=element(heading,'span')
+  element(modal,'div',doc.edition+' · '+doc.status).className='edition'
+  const list=element(modal,'ol')
+  function render(){
+    count.textContent=names.length
+    list.replaceChildren()
+    if(!names.length) element(list,'li','Aún no hay inscritos.')
+    const sorted=[...names].sort((a,b)=>(a.name||a.id).localeCompare(b.name||b.id,'es'))
+    sorted.forEach(({id,name},index)=>{
       const item=element(list,'li')
-      return showUser(element(item,'span'),name,id)
+      element(item,'span',index+1).className='position'
+      const initials=element(item,'span',Array.from(name||'?')[0].toUpperCase())
+      initials.className='initial'
+      if(avatars[id]){
+        const img=new Image(36,36)
+        img.alt=''
+        img.onload=()=>initials.replaceChildren(img)
+        img.src=avatars[id]
+      }
+      const info=element(item,'div',name||'Sin nombre')
+      element(info,'span',id).className='participant-id'
     })
-    Promise.all(items).then(()=>{
-      const sorted=[...list.children].sort((a,b)=>a.textContent.localeCompare(b.textContent,'es'))
-      list.replaceChildren(...sorted)
-    })
-  }else element(modal,'p','Aún no hay inscritos.')
+  }
+  render()
+  if(doc.status==='Abierto'){
+    const form=document.createElement('form')
+    list.before(form)
+    const label=element(form,'label','ID de Discord')
+    label.htmlFor='discord-id'
+    const row=element(form,'div')
+    const input=element(row,'input')
+    input.id=label.htmlFor
+    input.inputMode='numeric'
+    input.placeholder='Ej. 123456789012345678'
+    input.required=true
+    const add=element(row,'button','Agregar')
+    add.className='primary'
+    const message=element(form,'output')
+    message.setAttribute('aria-live','polite')
+    form.onsubmit=async event=>{
+      event.preventDefault()
+      const user_id=input.value.trim()
+      message.className='failure'
+      if(!/^[1-9][0-9]{0,18}$/.test(user_id)){
+        message.textContent='Ingresa un ID numérico de Discord.'
+        return
+      }
+      if(names.some(person=>person.id===user_id)){
+        message.textContent='Este usuario ya está inscrito.'
+        return
+      }
+      message.textContent=''
+      input.readOnly=add.disabled=true
+      add.textContent='Verificando…'
+      try{
+        const raw=JSON.stringify({guild_id:doc.guild_id,edition:doc.edition,user_id})
+        const response=await fetch('/data/secret_santa',{method:'POST',
+          headers:{'Content-Type':'application/json','X-Admin':document.body.dataset.token},
+          body:JSON.stringify({action:'join',raw})})
+        if(!response.ok){
+          message.textContent=[400,409,503].includes(response.status)?await response.text():'No se pudo guardar. Recarga la página.'
+          return
+        }
+        const person=await response.json()
+        names.push(person)
+        render()
+        input.value=''
+        message.className='success'
+        message.textContent='Se agregó a '+person.name+'.'
+        if(key==='secret_santa') load()
+      }catch{
+        message.textContent='No se pudo confirmar la inscripción. Actualiza la lista.'
+      }finally{
+        input.readOnly=add.disabled=false
+        add.textContent='Agregar'
+        if(modal.open) input.focus()
+      }
+    }
+  }
   element(element(modal,'footer'),'button','Cerrar').onclick=()=>modal.close()
   modal.onclose=()=>modal.remove()
   modal.showModal()
 }
-async function load(message=''){
+let listingRequest
+async function load(message='',refresh=false){
+  listingRequest?.abort()
+  listingRequest=new AbortController()
   const id=++sequence
   $('thead').replaceChildren()
   $('tbody').replaceChildren()
@@ -65,7 +138,8 @@ async function load(message=''){
   $('#next').disabled=$('#prev').disabled=$('#add').disabled=true
   try{
     const params=new URLSearchParams({page,sort,asc:asc?'1':'',q:term})
-    const response=await fetch('/data/'+key+'?'+params)
+    if(refresh) params.set('refresh','1')
+    const response=await fetch('/data/'+key+'?'+params,{signal:listingRequest.signal})
     if(!response.ok) throw Error()
     const result=await response.json()
     if(id!==sequence) return
@@ -74,6 +148,7 @@ async function load(message=''){
     if(!rows.length && page){page--;return load(message)}
     template=result.template
     profiles=result.profiles
+    avatars=result.avatars
     $('#add').disabled=false
     $('#status').textContent=message || (total?'':term?'Sin coincidencias.':'Aún no hay registros.')
     const head=element($('thead'),'tr')
@@ -242,7 +317,7 @@ $('#add').onclick=()=>openEditor(null)
 $('#search').onsubmit=e=>{e.preventDefault();term=$('#query').value;page=0;load()}
 $('#prev').onclick=()=>{page--;load()}
 $('#next').onclick=()=>{page++;load()}
-$('#refresh').onclick=()=>load()
+$('#refresh').onclick=()=>load('',true)
 window.onhashchange=navigate
 
 class ProfileError extends Error {}
@@ -253,41 +328,53 @@ function playerInfo(identity){
   return {type,scope,user,place,name:profiles.names[identity]||'Sin nombre'}
 }
 
-const discordCache=new Map(), pending=[]
-let activeRequests=0
-async function fetchNext(){
-  if(activeRequests>=2 || !pending.length) return
-  const {id,resolve}=pending.shift()
-  activeRequests++
+let avatars={}
+const syncButton=$('#sync'), syncStatus=$('#sync-status')
+let trackingSync=false
+async function checkSync(start=false){
+  syncButton.disabled=true
+  if(start) syncStatus.textContent='Iniciando sincronización…'
   try{
-    const response=await fetch('/discord/users/'+id,{headers:{'X-Admin':document.body.dataset.token}})
-    resolve(response.ok?await response.json():{})
-    if(!response.ok) discordCache.delete(id)
-  }catch{
-    discordCache.delete(id)
-    resolve({})
-  }finally{
-    activeRequests--
-    fetchNext()
+    const response=await fetch('/discord/sync',start?{
+      method:'POST',headers:{'Content-Type':'application/json','X-Admin':document.body.dataset.token},body:'{}'
+    }:{})
+    if(response.status===405){
+      syncStatus.textContent='Reinicia el servidor del panel para activar la sincronización en segundo plano.'
+      return
+    }
+    if(!response.ok) throw Error(response.status===503?'Revisa DISCORD_TOKEN y MongoDB.':'No se pudo consultar la sincronización.')
+    const {running,total,saved,missing,failed,error}=await response.json()
+    if(running){
+      trackingSync=true
+      syncStatus.textContent=total
+        ? 'Sincronizando en segundo plano · '+(saved+missing+failed)+' de '+total+' jugadores'
+        : 'Buscando jugadores en segundo plano…'
+      setTimeout(checkSync,3000)
+      return
+    }
+    const refresh=trackingSync || start
+    trackingSync=false
+    syncStatus.textContent=error || (total || refresh
+      ? 'Actualizados: '+saved+' · No encontrados: '+missing+' · Errores: '+failed : '')
+    if(refresh && saved && !dialog.open) load()
+  }catch(error){
+    syncStatus.textContent=error.message
+    if(trackingSync) setTimeout(checkSync,10000)
   }
+  syncButton.disabled=trackingSync
 }
+syncButton.onclick=()=>checkSync(true)
+checkSync()
 
-async function showUser(node,name,id){
+function showUser(node,name,id){
   const unknown=!name||name==='Sin nombre'
   node.classList.add('discord-user')
-  const caption=element(node,'span',unknown?'Usuario '+id:name)
-  if(!/^[1-9]\d{0,19}$/.test(id)) return
-  if(!discordCache.has(id)){
-    discordCache.set(id,new Promise(resolve=>pending.push({id,resolve})))
-    fetchNext()
-  }
-  const profile=await discordCache.get(id)
-  if(unknown && profile.name) caption.textContent=profile.name
-  if(profile.avatar){
+  element(node,'span',unknown?'Usuario '+id:name)
+  if(avatars[id]){
     const image=new Image(32,32)
     image.alt=''
     image.onerror=()=>image.remove()
-    image.src=profile.avatar
+    image.src=avatars[id]
     node.prepend(image)
   }
 }

@@ -47,6 +47,13 @@ uv pip install --python ~/.venvs/ybot-admin/bin/python pytest mongomock
 
 ## Perfiles y firmas
 
-El listado muestra el último nombre registrado en los combates del mismo servidor o DM. Puedes buscar por nombre, ID, clase, título o movimiento. Al crear un perfil, selecciona un participante del historial o introduce los dos IDs.
+El listado usa el nombre sincronizado con Discord y, si falta, el último registrado en los combates del mismo servidor o DM. Puedes buscar por nombre, ID, clase, título o movimiento. Al crear un perfil, selecciona un participante del historial o introduce los dos IDs.
 
 Los cambios de clase actualizan la revisión del selector del bot sin descontar CV. El panel permite asignar títulos sin comprobar logros y editar el segundo movimiento antes del nivel 50. Al vaciar ambos movimientos se quita la firma. La clase exclusiva se ofrece solo a su dueño.
+
+
+### Sincronización manual de Discord
+
+Configura `DISCORD_TOKEN` en el entorno o en el archivo `.env` de la raíz. Pulsa **Sync Discord** para actualizar todos los jugadores conocidos de todas las secciones. El servidor procesa primero los perfiles pendientes y luego los más antiguos. Puedes cerrar la pestaña y volver a abrirla para ver el progreso. El servidor debe seguir encendido. Si Discord limita las consultas, el proceso espera y continúa automáticamente. Cada instancia del panel ejecuta una sola sincronización a la vez.
+
+La sincronización busca el ID numérico en `bot.members.id` y actualiza `discord_name`, `avatar_url` y `discord_synced_at` (UTC). Los miembros nuevos empiezan con karma cero y descripción vacía. No se modifican los alias locales ni los registros históricos. Si un usuario ya no existe en Discord, se conserva su última información. **Actualizar** vuelve a leer MongoDB sin pedir perfiles a Discord.

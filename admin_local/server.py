@@ -9,6 +9,7 @@ import time
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock, Thread
 
 from bson import BSON, ObjectId, json_util
 from bson.errors import BSONError
@@ -78,35 +79,66 @@ USER_FIELDS = {
 }
 
 
-def battle_names(db):
+def valid_member_id(uid):
+    return bool(re.fullmatch('[1-9][0-9]{0,18}', uid)) and int(uid) < 2**63
+
+
+def player_ids(key, rows):
+    for row in rows:
+        for field in USER_FIELDS.get(key, ()):
+            yield str(row.get(field))
+        if key == 'secret_santa':
+            yield from map(str, row.get('players', []))
+        elif key == 'deathbattle_signatures':
+            match = re.fullmatch(r'(?:guild|dm):[0-9]+:user:([0-9]+)', str(row['_id']))
+            if match:
+                yield match[1]
+        elif key == 'deathbattle_history':
+            for side in ('winner', 'loser'):
+                fighter = row.get(side) or {}
+                match = re.fullmatch(r'user:([0-9]+)', str(fighter.get('key')))
+                if match:
+                    yield match[1]
+
+
+def battle_names(db, discord):
     names = {}
-    projection = {'scope': 1, 'winner': 1, 'loser': 1}
+    projection = {'_id': 0, 'scope': 1, 'winner.key': 1, 'winner.name': 1,
+                  'loser.key': 1, 'loser.name': 1}
     for fight in db.deathbattle_history.find({}, projection).sort('finished_at', -1):
         for side in ('winner', 'loser'):
             fighter = fight.get(side) or {}
             identity = f"{fight.get('scope')}:{fighter.get('key')}"
             if fighter.get('name') and re.fullmatch(r'(guild|dm):[0-9]+:user:[0-9]+', identity):
                 names.setdefault(identity, fighter['name'])
+    for identity in names:
+        uid = identity.rsplit(':', 1)[1]
+        if uid in discord:
+            names[identity] = discord[uid]
+    for row in db.deathbattle_signatures.find({}, {'_id': 1}):
+        for uid in player_ids('deathbattle_signatures', [row]):
+            if uid in discord:
+                names[row['_id']] = discord[uid]
     return names
 
 
-def user_names(db):
-    names = {}
+def user_names(db, fighters, discord):
+    names = discord.copy()
     scoped = {}
-    for identity, name in battle_names(db).items():
+    for identity, name in fighters.items():
         kind, scope, _, uid = identity.split(':')
         names.setdefault(uid, name)
         if kind == 'guild':
             scoped[(scope, uid)] = name
     for collection in (db.uncles, db.members):
-        for row in collection.find({}, {'id': 1, 'name': 1}):
+        for row in collection.find({}, {'_id': 0, 'id': 1, 'name': 1}):
             if row.get('id') and row.get('name'):
                 names[str(row['id'])] = row['name']
     return names, scoped
 
 
-def profile_options(db):
-    return dict(names=battle_names(db), classes=BATTLE_CLASSES, titles=HONORS,
+def profile_options(fighters):
+    return dict(names=fighters, classes=BATTLE_CLASSES, titles=HONORS,
                 exclusive=AKATSUKI_CLASS, owner=str(AKATSUKI_USER_ID))
 
 
@@ -166,6 +198,38 @@ def santa_summary(event):
                 inscritos=len(event['players']), enviados=len(event.get('sent', [])))
 
 
+def add_participant(col, key, guild, uid):
+    if not isinstance(uid, str) or not valid_member_id(uid):
+        return 'Ingresa un ID de Discord válido.', 400
+    token = os.getenv('DISCORD_TOKEN')
+    if not token:
+        return 'Configura DISCORD_TOKEN para verificar al usuario.', 503
+    req = urllib.request.Request(
+        f'https://discord.com/api/v10/guilds/{guild}/members/{uid}',
+        headers={'Authorization': 'Bot ' + token, 'User-Agent': 'DiscordBot (https://discord.com, 1.0)'})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            member = json.load(response)
+        user = member['user']
+        name = member.get('nick') or user.get('global_name') or user['username']
+        if user.get('bot'):
+            return 'No se puede inscribir a un bot.', 400
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return 'No se encontró ese usuario en el servidor.', 400
+        return 'Discord no pudo verificar al usuario. Inténtalo de nuevo.', 503
+    except (OSError, ValueError, KeyError, TypeError):
+        return 'No se pudo consultar Discord. Inténtalo de nuevo.', 503
+
+    event = col.find_one_and_update(
+        {'_id': key, 'open_for': guild, 'pairs': {'$exists': False},
+         'players': {'$nin': [uid, int(uid)]}},
+        {'$addToSet': {'players': int(uid)}, '$set': {f'participant_names.{uid}': name}})
+    if not event:
+        return 'El usuario ya está inscrito o la edición dejó de estar abierta.', 409
+    return jsonify(id=uid, name=name)
+
+
 def change_santa(col, action, doc):
     guild = doc.get('guild_id')
     name = doc.get('edition')
@@ -175,6 +239,8 @@ def change_santa(col, action, doc):
         return 'Usa hasta 40 letras, números, guiones o guiones bajos.', 400
     edition = name.casefold()
     key = f'{guild}:{edition}'
+    if action == 'join':
+        return add_participant(col, key, guild, doc.get('user_id'))
     col.create_index('open_for', unique=True, sparse=True)
     try:
         if action == 'create':
@@ -199,6 +265,32 @@ def create_app(db):
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = 2_000_000
     token = secrets.token_urlsafe()
+
+    # Share lookups across pages, but never cache editable records.
+    names_lock = Lock()
+    fighters = users = discord = None
+    expires = 0
+
+    def invalidate_names():
+        nonlocal expires
+        with names_lock:
+            expires = 0
+
+    def lookup_names(profiles=False):
+        nonlocal fighters, users, discord, expires
+        with names_lock:
+            if time.monotonic() >= expires:
+                discord = {str(r['id']): r['discord_name'] for r in db.members.find(
+                    {}, {'_id': 0, 'id': 1, 'discord_name': 1})
+                    if r.get('id') and r.get('discord_name')}
+                fighters = battle_names(db, discord)
+                users = None
+                expires = time.monotonic() + 30
+            if profiles:
+                return fighters
+            if users is None:
+                users = user_names(db, fighters, discord)
+            return users
 
     @app.before_request
     def protect():
@@ -226,29 +318,107 @@ def create_app(db):
 
     retry_at = 0
 
-    @app.get('/discord/users/<uid>')
+    sync_lock = Lock()
+    progress = dict(running=False, total=0, saved=0, missing=0, failed=0, error=None)
+
+    def sync_ids():
+        sources = {**USER_FIELDS, 'secret_santa': ('players',),
+                   'deathbattle_signatures': ('_id',),
+                   'deathbattle_history': ('winner.key', 'loser.key')}
+        ids = set()
+        for key, fields in sources.items():
+            rows = db[key].find({}, dict.fromkeys(fields, 1))
+            ids.update(uid for uid in player_ids(key, rows) if valid_member_id(uid))
+        # Prioritize unfinished profiles if the server was restarted mid-sync.
+        previous = {str(r['id']): r['discord_synced_at'] for r in db.members.find(
+            {'discord_synced_at': {'$type': 'date'}}, {'id': 1, 'discord_synced_at': 1})
+            if 'id' in r}
+        return sorted(ids, key=lambda uid: (uid in previous, previous.get(uid), uid))
+
+    def run_sync():
+        error = None
+        try:
+            ids = sync_ids()
+            with sync_lock:
+                progress['total'] = len(ids)
+            for uid in ids:
+                failures = 0
+                while True:
+                    profile, code = fetch_profile(uid)
+                    if code == 429:
+                        time.sleep(profile['retry'])
+                        continue
+                    if code == 503 and failures < 2:
+                        failures += 1
+                        time.sleep(failures * 2)
+                        continue
+                    break
+                if code == 401:
+                    error = 'Discord rechazó el acceso. Revisa DISCORD_TOKEN.'
+                    break
+                if code == 200:
+                    save_profile(uid, profile)
+                field = {200: 'saved', 404: 'missing'}.get(code, 'failed')
+                with sync_lock:
+                    progress[field] += 1
+        except Exception:
+            app.logger.exception('Error al sincronizar perfiles de Discord')
+            error = 'Sincronización interrumpida. Revisa el registro del panel.'
+        finally:
+            with sync_lock:
+                progress.update(running=False, error=error)
+
+    @app.route('/discord/sync', methods=['GET', 'POST'])
+    def sync_players():
+        with sync_lock:
+            if request.method == 'POST' and not progress['running']:
+                if not os.getenv('DISCORD_TOKEN'):
+                    return 'Falta DISCORD_TOKEN en el entorno o en .env.', 503
+                progress.update(running=True, total=0, saved=0, missing=0, failed=0, error=None)
+                try:
+                    Thread(target=run_sync, name='discord-sync', daemon=True).start()
+                except RuntimeError:
+                    progress['running'] = False
+                    raise
+            return jsonify(progress), 202 if request.method == 'POST' else 200
+
+    @app.route('/discord/users/<uid>', methods=['GET', 'POST'])
     def discord_user(uid):
-        nonlocal retry_at
         if request.headers.get('X-Admin') != token:
             abort(403)
-        if not re.fullmatch('[1-9][0-9]{0,19}', uid):
+        if not valid_member_id(uid):
             abort(400)
+        profile, code = fetch_profile(uid)
+        if code == 200 and request.method == 'POST':
+            save_profile(uid, profile)
+        return jsonify(profile), code
+
+    def fetch_profile(uid):
+        nonlocal retry_at
         bot = os.getenv('DISCORD_TOKEN')
-        if not bot or time.monotonic() < retry_at:
-            return jsonify({}), 503
+        if not bot:
+            return {}, 503
+        remaining = retry_at - time.monotonic()
+        if remaining > 0:
+            return {'retry': remaining}, 429
         req = urllib.request.Request(f'https://discord.com/api/v10/users/{uid}',
             headers={'Authorization': 'Bot ' + bot, 'User-Agent': 'DiscordBot (https://discord.com, 1.0)'})
         try:
             with urllib.request.urlopen(req, timeout=5) as response:
                 user = json.load(response)
+                headers = getattr(response, 'headers', {})
+                if headers.get('X-RateLimit-Remaining') == '0':
+                    retry_at = time.monotonic() + float(headers.get('X-RateLimit-Reset-After', 0))
         except urllib.error.HTTPError as exc:
             if exc.code == 429:
-                retry_at = time.monotonic() + float(exc.headers.get('Retry-After', 5))
+                delay = max(1, float(exc.headers.get('Retry-After', 5)))
+                retry_at = time.monotonic() + delay
+                return {'retry': delay}, 429
             elif exc.code in (401, 403):
-                retry_at = time.monotonic() + 60
-            return jsonify({}), 404 if exc.code == 404 else 503
+                return {}, 401
+            return {}, 404 if exc.code == 404 else 503
         except (OSError, ValueError):
-            return jsonify({}), 503
+            return {}, 503
         avatar = user.get('avatar')
         if avatar:
             path = f'avatars/{uid}/{avatar}.png?size=64'
@@ -256,8 +426,17 @@ def create_app(db):
             tag = int(user.get('discriminator') or 0)
             index = tag % 5 if tag else (int(uid) >> 22) % 6
             path = f'embed/avatars/{index}.png'
-        return jsonify(name=user.get('global_name') or user['username'],
+        profile = dict(name=user.get('global_name') or user['username'],
                        avatar='https://cdn.discordapp.com/' + path)
+        return profile, 200
+
+    def save_profile(uid, profile):
+        db.members.update_one({'id': int(uid)}, {
+            '$set': {'discord_name': profile['name'], 'avatar_url': profile['avatar'],
+                     'discord_synced_at': datetime.now(timezone.utc)},
+            '$setOnInsert': {'karma': 0, 'description': ''},
+        }, upsert=True)
+        invalidate_names()
 
     @app.get('/guilds')
     def guilds():
@@ -281,28 +460,30 @@ def create_app(db):
         page = max(0, request.args.get('page', 0, type=int))
         term = request.args.get('q', '').strip()[:100]
         query = search(term, columns)
-        options = profile_options(db) if key == 'deathbattle_signatures' else None
+        if request.args.get('refresh') == '1':
+            invalidate_names()
+        options = profile_options(lookup_names(profiles=True)) if key == 'deathbattle_signatures' else None
         if options and term:
             matches = [k for k, name in options['names'].items() if term.casefold() in name.casefold()]
             query['$or'].append({'_id': {'$in': matches}})
         user_fields = USER_FIELDS.get(key, ())
-        if user_fields:
-            names, scoped = user_names(db)
-            if term:
-                matches = [int(uid) for uid, name in names.items()
-                           if term.casefold() in str(name).casefold() and uid.isdecimal() and int(uid) < 2**63]
-                query['$or'].extend({field: {'$in': matches}} for field in user_fields)
-                if key == 'deathbattle_champions':
-                    query['$or'].extend({'_id': int(guild), 'user_id': int(uid)}
-                                        for (guild, uid), name in scoped.items()
-                                        if term.casefold() in str(name).casefold()
-                                        and max(int(guild), int(uid)) < 2**63)
+        if user_fields and term:
+            names, scoped = lookup_names()
+            matches = [int(uid) for uid, name in names.items()
+                       if term.casefold() in str(name).casefold() and uid.isdecimal() and int(uid) < 2**63]
+            query['$or'].extend({field: {'$in': matches}} for field in user_fields)
+            if key == 'deathbattle_champions':
+                query['$or'].extend({'_id': int(guild), 'user_id': int(uid)}
+                                    for (guild, uid), name in scoped.items()
+                                    if term.casefold() in str(name).casefold()
+                                    and max(int(guild), int(uid)) < 2**63)
 
         def serialize(doc):
             if key == 'secret_santa':
                 summary = santa_summary(doc)
                 guild = summary['guild_id']
-                participants = [dict(id=uid, name=scoped.get((guild, uid)) or names.get(uid))
+                fallback = doc.get('participant_names', {})
+                participants = [dict(id=uid, name=scoped.get((guild, uid)) or names.get(uid) or fallback.get(uid))
                                 for uid in map(str, doc['players'])]
                 return dict(raw=encode(summary), version=version(summary), participants=participants)
             users = {}
@@ -321,12 +502,30 @@ def create_app(db):
             sort = '_id'
         order = 1 if request.args.get('asc') else -1
         sorts = [(sort, order)] + ([] if sort == '_id' else [('_id', 1)])
-        rows = db[key].find(query).sort(sorts).skip(page * 20).limit(20)
-        if key == 'secret_santa':
-            names, scoped = user_names(db)
+        size = 20
+        offset = page * size
+        rows = list(db[key].find(query).sort(sorts).skip(offset).limit(size))
+        if rows and (key == 'secret_santa' or (user_fields and not term)):
+            if key in ('members', 'uncles') and all(row.get('name') for row in rows):
+                names, scoped = {}, {}
+            else:
+                names, scoped = lookup_names()
+        if len(rows) < size and (rows or page == 0):
+            total = offset + len(rows)
+        else:
+            total = db[key].count_documents(query)
         template = {k: datetime.now(timezone.utc) if isinstance(v, datetime) else v for k, v in template.items()}
-        return jsonify(total=db[key].count_documents(query), columns=columns.split(), profiles=options,
+        ids = {int(uid) for uid in player_ids(key, rows) if valid_member_id(uid)}
+        members = rows if key == 'members' else db.members.find(
+            {'id': {'$in': list(ids)}}, {'_id': 0, 'id': 1, 'avatar_url': 1})
+        avatars = {str(r['id']): r['avatar_url'] for r in members if r.get('avatar_url')} if ids else {}
+        return jsonify(total=total, columns=columns.split(), profiles=options, avatars=avatars,
                        template=encode(template), rows=[serialize(d) for d in rows])
+
+    def saved(key):
+        if key in ('members', 'uncles', 'deathbattle_history', 'deathbattle_signatures'):
+            invalidate_names()
+        return '', 204
 
     @app.post('/data/<key>')
     def change(key):
@@ -357,7 +556,7 @@ def create_app(db):
                 if fields and col.find_one({f: {'$eq': doc[f]} for f in fields}):
                     return 'Ya existe ese registro.', 409
                 col.insert_one(doc)
-                return '', 204
+                return saved(key)
             if action not in ('edit', 'delete'):
                 raise ValueError
             old = col.find_one({'_id': {'$eq': doc['_id']}})
@@ -365,7 +564,7 @@ def create_app(db):
                 guard = {'_id': old['_id'], '$expr': {'$eq': ['$$ROOT', {'$literal': old}]}}
                 if action == 'delete':
                     if col.delete_one(guard).deleted_count:
-                        return '', 204
+                        return saved(key)
                 if action == 'edit' and key == 'deathbattle_signatures':
                     doc.pop('class_revision', None)
                     if old.get('class') != doc.get('class'):
@@ -373,7 +572,7 @@ def create_app(db):
                     elif 'class_revision' in old:
                         doc['class_revision'] = old['class_revision']
                 if action == 'edit' and col.replace_one(guard, doc).matched_count:
-                    return '', 204
+                    return saved(key)
             return 'El registro cambió o ya no existe. Cierra y actualiza la lista.', 409
         except (ValueError, KeyError, TypeError, OverflowError, BSONError, RecursionError):
             return 'Revisa el JSON, los tipos y los identificadores requeridos.', 400

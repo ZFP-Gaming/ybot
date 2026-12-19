@@ -66,4 +66,23 @@ td.user strong,.player strong{margin:0;font-size:16px;letter-spacing:0}
 td.user{white-space:normal;overflow-wrap:anywhere;min-width:165px}
 .discord-user{display:flex;align-items:center;gap:9px;overflow-wrap:anywhere}
 .discord-user img{border-radius:50%;flex:none}
-li .discord-user{margin:8px 0}
+.participants[open]{display:flex;flex-direction:column;width:520px;max-width:94vw;padding:20px;box-shadow:0 20px 70px #10193233}
+.participants h2{margin:0;display:flex;align-items:center;gap:10px;font-size:23px}
+.participants h2 span,.initial{background:#ebe8ff;color:#503bb5;border-radius:24px;font-size:14px;font-weight:650}
+.participants h2 span{padding:3px 10px}
+.edition{margin:4px 0 16px;color:#586581;overflow-wrap:anywhere}
+.participants form{background:#f5f5fc;padding:13px;border-radius:12px;margin-bottom:8px}
+.participants label{margin:0 0 7px}
+.participants form div,.participants li{display:flex;align-items:center;gap:10px}
+.participants input{padding-inline:10px;font-size:14px}
+.participants output:not(:empty){display:block;margin-top:8px;font-size:14px;overflow-wrap:anywhere}
+.participants .failure{color:#ad243b}
+.participants .success{color:#106854}
+.participants ol{overflow:auto;min-height:70px;margin:0;padding:0;list-style:none}
+.participants li{padding:10px 6px;font-weight:600;overflow-wrap:anywhere}
+.participants li+li{border-top:1px solid #edf0f6}
+.position,.participant-id{font-size:13px;color:#64708a;font-weight:400;font-variant-numeric:tabular-nums}
+.position{width:24px;text-align:center}
+.participant-id{display:block;margin-top:2px;user-select:all}
+.initial{display:grid;place-items:center;width:36px;height:36px;flex:none;overflow:hidden}
+.participants footer{padding-top:12px}

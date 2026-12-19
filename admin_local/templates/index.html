@@ -9,7 +9,9 @@
 {% endfor %}
 </aside>
 <main>
-<header><span>Administración / <code id="key"></code></span><span>● &nbsp; Local · MongoDB / bot</span></header>
+<header><span>Administración / <code id="key"></code></span><span>● &nbsp; Local · MongoDB / bot</span>
+<button id="sync" title="Actualizar nombres y avatares de todos los jugadores desde Discord">↻ Sync Discord</button></header>
+<div id="sync-status" role="status"></div>
 <div class="bar"><h1 id="title"></h1><button id="add" class="primary">＋ Nuevo registro</button></div>
 <section>
 <form class="bar" id="search"><input type="search" id="query" maxlength="100" placeholder="Buscar por nombre, ID o valor" aria-label="Buscar"><button>Buscar</button><button type="button" id="refresh">Actualizar</button></form>
