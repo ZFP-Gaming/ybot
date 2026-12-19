@@ -122,7 +122,7 @@ class YTree(discord.app_commands.CommandTree):
         if interaction.guild is None:
             await interaction.response.send_message('Usa este comando en un servidor.', ephemeral=True)
             return False
-        await interaction.response.defer(ephemeral=interaction.data.get('name') in ('amigosecreto', 'sortear', 'reenviardm'))
+        await interaction.response.defer(ephemeral=interaction.data.get('name') in ('amigosecreto', 'sortear', 'habla', 'reenviardm'))
         if await asyncio.to_thread(check_ban, interaction.user.id):
             await interaction.edit_original_response(content='No puedes usar este comando.')
             return False

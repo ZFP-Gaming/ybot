@@ -10,7 +10,9 @@ Al iniciar, el bot sincroniza los comandos globales para usarlos en servidores. 
 - Están disponibles `/karma`, `/sonidos`, `/ping`, `/info` y `/random`. En `/random` separa las opciones con comas.
 - Con el permiso **Administrar servidor**, usa `/ficha` con la acción `on` u `off` para configurar la autoconexión.
 
-## Mencionar desde un canal privado
+## Enviar mensajes con el bot
+
+Con el rol `admin`, usa `/habla canal:#arena mensaje:¡Ya está disponible el nuevo parche!`. Elige cualquier canal de texto, hilo o chat de voz del servidor donde el bot pueda escribir. Solo tú verás la confirmación con el enlace. Se admiten hasta 2000 caracteres y menciones de usuarios, sin avisos a roles ni a todo el servidor.
 
 Desde tu canal privado del servidor, escribe `y echo Hola @martina, ¿vienes?`. El bot busca el **nombre de usuario** en el servidor y publica el mensaje con la mención en `#general`. No hace falta seleccionar a la persona en el autocompletado ni darle acceso al canal privado. `y habla` sigue funcionando igual que `y echo`; sustituye `y` si configuraste otro prefijo.
 

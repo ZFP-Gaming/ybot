@@ -8,6 +8,27 @@ class Utilities(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    @discord.app_commands.command(description='Envía un mensaje como el bot al canal elegido.')
+    @discord.app_commands.guild_only()
+    async def habla(self, interaction: discord.Interaction,
+                    canal: discord.TextChannel | discord.Thread | discord.VoiceChannel | discord.StageChannel,
+                    mensaje: discord.app_commands.Range[str, 1, 2000]):
+        if not discord.utils.get(interaction.user.roles, name='admin'):
+            result = 'Necesitas el rol admin para enviar mensajes con este comando.'
+        elif not mensaje.strip():
+            result = 'Escribe un mensaje con contenido.'
+        else:
+            mentions = discord.AllowedMentions(users=True, roles=False, everyone=False)
+            try:
+                sent = await canal.send(mensaje, allowed_mentions=mentions)
+            except discord.Forbidden:
+                result = 'No tengo permiso para escribir en ese canal.'
+            except discord.HTTPException:
+                result = 'Discord no confirmó el envío. Revisa el canal antes de reintentar.'
+            else:
+                result = f'Mensaje enviado a {canal.mention}. {sent.jump_url}'
+        await interaction.edit_original_response(content=result)
+
     @commands.hybrid_command(description='Muestra la latencia del bot.')
     async def ping(self, ctx):
         await ctx.send(f'pong {int(self.bot.latency * 1000)}ms')
