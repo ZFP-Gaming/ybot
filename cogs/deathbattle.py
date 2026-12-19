@@ -14,7 +14,7 @@ from pymongo.errors import PyMongoError
 
 from battle_card import render_battle_card
 from class_picker import ClassPicker
-from deathbattle import MAX_HP, apply_buff, simulate_battle
+from deathbattle import MAX_HP, battle_with_effects, simulate_battle
 from deathbattle_honors import HONORS, rivalry, unlocked
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
 from deathbattle_profiles import (AKATSUKI_CLASS, BATTLE_CLASSES, available_classes,
@@ -406,6 +406,17 @@ class DeathBattle(commands.Cog):
     @discord.app_commands.default_permissions(administrator=True)
     async def buff(self, ctx, jugador: discord.Member = None):
         """Favorece a un jugador en su próxima pelea. Elige a alguien o déjalo al azar."""
+        await self.set_effect(ctx, jugador, nerf=False)
+
+    @commands.hybrid_command()
+    @commands.guild_only()
+    @commands.has_role('admin')
+    @discord.app_commands.default_permissions(administrator=True)
+    async def nerfear(self, ctx, jugador: discord.Member = None):
+        """Debilita a un jugador en su próxima pelea. Elige a alguien o déjalo al azar."""
+        await self.set_effect(ctx, jugador, nerf=True)
+
+    async def set_effect(self, ctx, jugador, *, nerf):
         if jugador is None:
             candidates = [m for m in ctx.guild.members if not is_bot(m)]
             if not candidates:
@@ -413,28 +424,34 @@ class DeathBattle(commands.Cog):
                 return
             jugador = secrets.choice(candidates)
         if is_bot(jugador):
-            await ctx.send('Solo puedes dar bufos a jugadores humanos.')
+            await ctx.send('Solo puedes elegir a jugadores humanos.')
             return
         try:
-            granted = await asyncio.to_thread(grant_buff, self.signatures, battle_scope(ctx), jugador.id)
+            granted = await asyncio.to_thread(
+                grant_buff, self.signatures, battle_scope(ctx), jugador.id, nerf=nerf)
         except PyMongoError:
-            logger.exception('Error al guardar el bufo')
-            await ctx.send('No pude guardar el bufo.')
+            logger.exception('Error al guardar el efecto de combate')
+            await ctx.send('No pude guardar el efecto.')
             return
         name = display_text(jugador.display_name)
-        await ctx.send(f'✨ {name} ha sido favorecido.'
-                       if granted else f'{name} ya tiene un bufo pendiente.')
+        if nerf:
+            await ctx.send(f'🔻 {name} ha sido nerfeado.'
+                           if granted else f'{name} ya tiene un nerfeo pendiente.')
+        else:
+            await ctx.send(f'✨ {name} ha sido favorecido.'
+                           if granted else f'{name} ya tiene un bufo pendiente.')
 
-    async def consume_buffs(self, profiles):
-        active = set()
+    async def consume_effects(self, profiles):
+        active = {}
         for i, profile in profiles.items():
-            if profile.get('buff'):
-                # Solo una pelea puede reclamar el bufo, incluso en canales distintos.
+            effect = 'nerf' if profile.get('nerf') else 'buff'
+            if profile.get(effect):
+                # Solo una pelea puede reclamar el efecto, incluso en canales distintos.
                 result = await asyncio.to_thread(
-                    self.signatures.update_one, {'_id': profile['_id'], 'buff': True},
-                    {'$unset': {'buff': ''}})
+                    self.signatures.update_one, {'_id': profile['_id'], effect: True},
+                    {'$unset': {effect: ''}})
                 if result.modified_count:
-                    active.add(i)
+                    active[i] = effect
         return active
 
     async def fight_profiles(self, scope, members):
@@ -524,11 +541,10 @@ class DeathBattle(commands.Cog):
             message = await ctx.send(embed=embed, file=poster, allowed_mentions=discord.AllowedMentions.none())
         record_id = message.id if original_winner is not None else ctx.message.id
 
-        active = await self.consume_buffs(profiles)
-        turns = list(simulate_battle())
-        if len(active) == 1:
-            apply_buff(turns, next(iter(active)))
-        board_labels = tuple(label + ' · ✨ +1 %' if i in active else label
+        active = await self.consume_effects(profiles)
+        turns = battle_with_effects(active) if active else list(simulate_battle())
+        markers = {'buff': ' · ✨', 'nerf': ' · 🔻'}
+        board_labels = tuple(label + markers.get(active.get(i), '')
                              for i, label in enumerate(board_labels))
         first_hit = set(classes)
         log_lines = [f'{board_labels[0]} vs. {board_labels[1]} · PV iniciales: {MAX_HP} – {MAX_HP}']

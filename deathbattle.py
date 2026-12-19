@@ -79,6 +79,14 @@ _DODGES = [
 ]
 
 
+_NERF_MISSES = (
+    "{a} intenta atacar, pero se enreda con su propia capa",
+    "{a} golpea al aire. El aire pide revancha",
+    "{a} grita el nombre de su técnica y se queda sin aliento",
+    "{a} busca el botón de ataque y abre el inventario",
+)
+
+
 class Turn:
     """Un turno de combate."""
 
@@ -108,6 +116,8 @@ class Turn:
         counter = self._text.startswith(self._COUNTER_PREFIX)
         prep = self._text.endswith(_PREPARE_SUFFIX)
         base = None
+        if self.event == "Nerfeo":
+            return "🔻 " + self._text.format(a=a) + " (sin daño)"
         if self.event == "Resbalón":
             attempt = f"{a} tropieza ante {d}"
             if exclusive and class_moves:
@@ -146,7 +156,7 @@ def _pick(rng, seq):
     return seq[rng.randrange(len(seq))]
 
 
-def simulate_battle(rng=None):
+def simulate_battle(rng=None, *, effects=None):
     """Simula una batalla alternando turnos hasta KO o huida.
 
     rng: generador con .randrange/.random (compatible con random.Random).
@@ -156,6 +166,7 @@ def simulate_battle(rng=None):
     """
     if rng is None:
         rng = random
+    effects = effects or {}
     hp = [MAX_HP, MAX_HP]
     dodged = [False, False]  # esquiva usada por luchador
     saved = [False, False]
@@ -167,6 +178,12 @@ def simulate_battle(rng=None):
     while hp[0] > 0 and hp[1] > 0:
         attacker = current
         defender = 1 - current
+        effect = effects.get(attacker)
+        if effect == "nerf" and rng.random() < 0.60:
+            yield Turn(attacker, hp, 0, _pick(rng, _NERF_MISSES), event="Nerfeo")
+            counterattack = False
+            current = defender
+            continue
         evaded = not dodged[defender] and rng.random() < 0.15
         next_counterattack = evaded and rng.random() < 0.5
         saved_this_turn = False
@@ -203,6 +220,13 @@ def simulate_battle(rng=None):
                     raw -= recovery
                     event = "💚 Segundo aire de {d} (recupera %d PV, daño neto)" % recovery
                 saved_this_turn = saved[defender] = bool(event)
+            # El golpe extra no anula Último aliento ni golpea tras un KO.
+            remaining = hp[defender] - raw
+            if (effect == "buff" and remaining > 0 and not (saved_this_turn and remaining == 1)
+                    and rng.random() < 0.5):
+                extra = min(remaining, rng.randrange(1, 3))
+                raw += extra
+                event = " · ".join(filter(None, (event, f"✨ Golpe extra (+{extra} PV incluidos)")))
             damage = min(raw, hp[defender])
             hp[defender] -= damage
         if counterattack:
@@ -221,13 +245,12 @@ def simulate_battle(rng=None):
         current = defender
 
 
-def apply_buff(turns, fighter):
-    """Convierte el 2 % de las derrotas en victorias (50 % → 51 %).
-
-    Ambos lados son simétricos. Intercambiar los papeles en toda la secuencia
-    conserva el daño, las esquivas, la huida y los PV de cada turno.
-    """
-    if turns[-1].attacker != fighter and secrets.randbelow(100) < 2:
-        for turn in turns:
-            turn.attacker = 1 - turn.attacker
-            turn.hp = turn.hp[::-1]
+def battle_with_effects(effects):
+    """Conserva la conversión del 2 % de derrotas si hay un solo bufo."""
+    turns = list(simulate_battle(effects=effects))
+    buffed = [i for i, effect in effects.items() if effect == "buff"]
+    if len(buffed) == 1 and turns[-1].attacker != buffed[0] and secrets.randbelow(100) < 2:
+        # Intercambiar luchadores asignaría los golpes extra y fallos al rival.
+        while turns[-1].attacker != buffed[0]:
+            turns = list(simulate_battle(effects=effects))
+    return turns

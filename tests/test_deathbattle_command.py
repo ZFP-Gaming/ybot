@@ -1534,17 +1534,35 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         ctx.guild.members = [member, SimpleNamespace(bot=True)]
         await command.callback(command.cog, ctx)
         self.signatures.update_one.assert_called_once_with(
-            {'_id': 'guild:99:user:42'}, {'$set': {'buff': True}}, upsert=True)
+            {'_id': 'guild:99:user:42'}, {'$set': {'buff': True}, '$unset': {'nerf': ''}}, upsert=True)
 
-    async def test_buff_solo_se_aplica_si_se_consume(self):
-        self.signatures.find.return_value = [{'_id': 'guild:99:user:123', 'buff': True}]
-        for modified, winner in [(1, 'Martina'), (0, 'Ernesto')]:
-            self.signatures.update_one.return_value.modified_count = modified
-            with patch('deathbattle.secrets.randbelow', return_value=1):
-                await self.fight_with_posters(turns=ko_turns(), message_id=600 + modified)
-            record = self.history.documents[600 + modified]
-            self.assertEqual(record['winner']['name'], winner)
-            self.assertEqual('+1 %' in record['combat_log'], bool(modified))
+    async def test_nerfear_solo_admin_y_reemplaza_buff(self):
+        command = self.bot.get_command('nerfear')
+        member = fake_member(42, 'Ernesto')
+        ctx = await self.context('y nerfear', guild=self.guild(members=[member]))
+        ctx.author.roles = []
+        with self.assertRaises(commands.MissingRole):
+            await command.can_run(ctx)
+        ctx.author.roles = [SimpleNamespace(name='admin')]
+        self.assertTrue(await command.can_run(ctx))
+        ctx.guild.members = [member, SimpleNamespace(bot=True)]
+        await command.callback(command.cog, ctx)
+        self.signatures.update_one.assert_called_once_with(
+            {'_id': 'guild:99:user:42'}, {'$set': {'nerf': True}, '$unset': {'buff': ''}}, upsert=True)
+
+    async def test_efecto_solo_se_aplica_si_se_consume(self):
+        for effect, marker in [('buff', '✨'), ('nerf', '🔻')]:
+            self.signatures.find.return_value = [{'_id': 'guild:99:user:123', effect: True}]
+            for modified in (1, 0):
+                self.signatures.update_one.return_value.modified_count = modified
+                mid = 600 + modified + 2 * (effect == 'nerf')
+                with patch('cogs.deathbattle.battle_with_effects', return_value=ko_turns()) as battle:
+                    await self.fight_with_posters(turns=ko_turns(), message_id=mid)
+                if modified:
+                    battle.assert_called_once_with({1: effect})
+                else:
+                    battle.assert_not_called()
+                self.assertEqual(marker in self.history.documents[mid]['combat_log'], bool(modified))
 
     async def test_top_suma_reinados_y_conserva_horas_al_perder(self):
         first, second = fake_member(42, 'Ernesto'), fake_member(123, 'Martina')

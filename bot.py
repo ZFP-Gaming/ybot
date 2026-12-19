@@ -1031,7 +1031,7 @@ async def rezar(ctx):
             logger.exception('Error al guardar el bufo de rezar')
             await ctx.send('No pude guardar tu bufo.')
             return
-        await ctx.send('🙏 ¡Bendición! +1 punto porcentual en tu próxima Death Battle aquí.'
+        await ctx.send('🙏 ¡Bendición! Has sido favorecido para tu próxima Death Battle aquí.'
                        if granted else '🙏 Ya tienes una bendición para tu próxima Death Battle aquí.')
     else:
         await ctx.send('Te falta fe hijo del diaulo, vuelve cuando aprendas a rezar.')

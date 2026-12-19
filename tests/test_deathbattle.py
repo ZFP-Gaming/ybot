@@ -8,6 +8,40 @@ from unittest.mock import Mock, patch
 from deathbattle import (MAX_HP, _ACTIONS, _DODGES, Turn, simulate_battle)
 
 
+class TestEfectos(unittest.TestCase):
+    def test_golpe_extra(self):
+        for roll, extra in [(0.49, 1), (0.49, 2), (0.50, 0)]:
+            rng = Mock()
+            rng.randrange.side_effect = [0, 0, 12, extra]
+            rng.random.side_effect = [0.9, 0.9, roll]
+            turn = next(simulate_battle(rng, effects={0: 'buff'}))
+            self.assertEqual(turn.damage, 12 + extra)
+            self.assertEqual(turn.hp, (100, 88 - extra))
+            self.assertEqual('Golpe extra' in turn.event, bool(extra))
+
+    def test_nerfeo_reemplaza_incluso_tecnica_exclusiva(self):
+        rng = Mock()
+        rng.randrange.side_effect = [0, 0, 0, 12]
+        rng.random.side_effect = [0.599, 0.6, 0.9, 0.9]
+        battle = simulate_battle(rng, effects={0: 'nerf', 1: 'nerf'})
+        miss = next(battle)
+        self.assertEqual(miss.hp, (100, 100))
+        self.assertEqual(miss.damage, 0)
+        self.assertIn('su propia capa', miss.narrate(['A', 'B'], ['Técnica'], exclusive=True))
+        self.assertGreater(next(battle).damage, 0)
+
+    def test_segunda_oportunidad_conserva_efectos(self):
+        from deathbattle import battle_with_effects
+        effects = {0: 'buff', 1: 'nerf'}
+        loss = [Turn(1, (0, 1), 1, '')]
+        win = [Turn(0, (1, 0), 1, '')]
+        for roll in (1, 2):
+            with patch('deathbattle.simulate_battle', side_effect=[loss, win]) as sim, patch(
+                    'deathbattle.secrets.randbelow', return_value=roll):
+                self.assertEqual(battle_with_effects(effects), win if roll == 1 else loss)
+                sim.assert_called_with(effects=effects)
+
+
 class TestCatalogo(unittest.TestCase):
     def test_plantillas_breves_con_ambos_rivales(self):
         # Se mide la plantilla, no los nombres de Discord ni el sufijo de daño.

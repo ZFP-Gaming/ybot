@@ -61,7 +61,10 @@ Si participó al menos una persona, cualquiera de los combatientes humanos puede
 
 `y winrate @Martina` muestra su porcentaje de victorias y cuántas peleas ganó y perdió. Usa `y winrate` para ver tus números o `y winrate "Mago Lunar"` para consultar un personaje. Las menciones identifican cuentas aunque cambien de apodo; los nombres escritos identifican personajes sin distinguir mayúsculas.
 
-Con el rol `admin`, usa `y buff @usuario` o `/buff` para dar un bufo. Sin destinatario se elige una persona al azar del servidor. El bufo sube la probabilidad de victoria del 50 % al 51 % en la próxima pelea aquí, incluida una revancha. No se acumula. Si ambos tienen bufo, se consumen los dos y quedan al 50 %.
+Con el rol `admin`, usa `y buff @usuario` o `y nerfear @usuario` (también `/buff` y `/nerfear`). Sin destinatario se elige una persona al azar del servidor. El último efecto reemplaza al anterior y se consume en la próxima pelea del servidor, incluidas las revanchas.
+
+- **Bufo**. Cada golpe que deja al rival en pie tiene un 50 % de probabilidad de dar un golpe extra de 1–2 PV. Respeta Último aliento. Si solo uno tiene bufo, además convierte el 2 % de sus derrotas en victorias.
+- **Nerfeo**. Cada intento de ataque tiene un 60 % de probabilidad de fallar con una frase cómica y sin hacer daño.
 
 Cada dos horas puedes usar `y rezar`. De 101 resultados posibles, 6 dan karma y 7 dan el mismo bufo.
 

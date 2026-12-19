@@ -57,8 +57,10 @@ def class_offer(key, revision, current, *, user_id):
     return random.Random(f'{key}:{revision}').sample(candidates, 3)
 
 
-def grant_buff(collection, scope, user_id):
-    """Mantiene como máximo un bufo pendiente por jugador y ámbito."""
+def grant_buff(collection, scope, user_id, *, nerf=False):
+    """El último efecto reemplaza al opuesto en una sola escritura."""
+    effect, opposite = ('nerf', 'buff') if nerf else ('buff', 'nerf')
     result = collection.update_one(
-        {'_id': signature_key(scope, user_id)}, {'$set': {'buff': True}}, upsert=True)
+        {'_id': signature_key(scope, user_id)},
+        {'$set': {effect: True}, '$unset': {opposite: ''}}, upsert=True)
     return result.upserted_id is not None or bool(result.modified_count)
