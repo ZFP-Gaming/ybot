@@ -14,7 +14,8 @@ from pymongo.errors import PyMongoError
 
 from battle_card import render_battle_card
 from class_picker import ClassPicker
-from deathbattle import MAX_HP, battle_with_effects, simulate_battle
+from deathbattle import MAX_HP, battle_with_effects, simulate_battle, starting_hp
+from deathbattle_equipment import BALANCE_VERSION, EquipmentStore, GearBusy, ITEMS, equipped_item
 from deathbattle_honors import HONORS, rivalry, unlocked
 from deathbattle_levels import DAILY_WINS, WIN_XP, progress
 from deathbattle_profiles import (AKATSUKI_CLASS, BATTLE_CLASSES, available_classes,
@@ -80,10 +81,10 @@ async def read_avatar(member):
     return None
 
 
-def scoreboard(names, hp, title, narration):
+def scoreboard(names, hp, title, narration, maximum=None):
     embed = discord.Embed(title=title, description=narration)
-    for name, health in zip(names, hp):
-        embed.add_field(name=name, value=f'{health}/{MAX_HP} PV')
+    for name, health, cap in zip(names, hp, maximum or (MAX_HP, MAX_HP)):
+        embed.add_field(name=name, value=f'{health}/{cap} PV')
     embed.set_image(url='attachment://deathbattle.png')
     return embed
 
@@ -231,11 +232,45 @@ class RematchView(CombatLogView):
         await self._remove_rematch()
 
 
+class DuelConsent(discord.ui.View):
+    def __init__(self, challenger, rival):
+        super().__init__(timeout=60)
+        self.challenger = challenger
+        self.rival = rival
+        self.accepted = False
+
+    @discord.ui.button(label='Aceptar duelo', style=discord.ButtonStyle.success)
+    async def accept(self, interaction, button):
+        if interaction.user.id != self.rival:
+            await interaction.response.send_message('Solo el rival puede aceptar.', ephemeral=True)
+            return
+        if self.is_finished():
+            await interaction.response.send_message('El desafío ya terminó.', ephemeral=True)
+            return
+        self.accepted = True
+        self.stop()
+        await interaction.response.edit_message(content='⚔️ ¡Duelo aceptado!', view=None)
+
+    @discord.ui.button(label='Cancelar', style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction, button):
+        if interaction.user.id not in (self.challenger, self.rival):
+            await interaction.response.send_message('Solo los participantes pueden cancelar.', ephemeral=True)
+            return
+        if self.is_finished():
+            await interaction.response.send_message('El desafío ya terminó.', ephemeral=True)
+            return
+        self.stop()
+        await interaction.response.edit_message(content='Desafío cancelado.', view=None)
+
+
 class DeathBattle(commands.Cog):
-    def __init__(self, history, signatures, champions):
+    def __init__(self, history, signatures, champions, equipment=None):
         self.history = history
         self.signatures = signatures
         self.champions = champions
+        self.equipment = EquipmentStore(equipment, history) if equipment is not None else None
+        self._fighters_busy = set()
+        self._pending_duels = set()
         self._result_locks = defaultdict(asyncio.Lock)
         self.persistent_log = CombatLogView(timeout=None)
 
@@ -245,7 +280,114 @@ class DeathBattle(commands.Cog):
     async def player_progress(self, scope, user_id):
         pipeline = xp_projection(scope, f'user:{user_id}')
         rows = await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
-        return progress(projected_xp(rows))
+        bonus = await self.equipment_xp(scope, user_id)
+        return progress(projected_xp(rows) + bonus)
+
+    async def equipment_xp(self, scope, user_id):
+        if self.equipment is None:
+            return 0
+        return await asyncio.to_thread(self.equipment.bonus_xp, signature_key(scope, user_id))
+
+    @commands.hybrid_command()
+    @commands.guild_only()
+    async def equipo(self, ctx, jugador: discord.Member = None):
+        """Consulta el equipo, inventario y colección de Death Battle."""
+        if self.equipment is None:
+            await ctx.send('El equipamiento no está disponible.')
+            return
+        member = jugador or ctx.author
+        if is_bot(member):
+            await ctx.send('Los bots no tienen equipo.')
+            return
+        try:
+            state = await asyncio.to_thread(self.equipment.profile, signature_key(battle_scope(ctx), member.id))
+        except PyMongoError:
+            await ctx.send('No pude consultar el equipo.')
+            return
+        active = equipped_item(state)
+        lines = [f'🎒 Equipo de **{display_text(member.display_name)}**',
+                 f'Equipado: {ITEMS[active].name if active else "ninguno"}',
+                 f'Colección: {len(state["collected"])} / {len(ITEMS)}']
+        for key, item in ITEMS.items():
+            copies = state['inventory'].get(key, [])
+            label = ('usos: ' + ', '.join(map(str, copies))) if copies else (
+                'agotado' if key in state['collected'] else 'por descubrir')
+            lines.append(f'{item.name} · `{key}` · {label}\n{item.description}')
+        lines.append(f'Usa `{ctx.prefix}equipar <ID>` o `{ctx.prefix}equipar ninguno`.')
+        await ctx.send('\n'.join(lines), allowed_mentions=discord.AllowedMentions.none())
+
+    @commands.hybrid_command()
+    @commands.guild_only()
+    async def equipar(self, ctx, objeto: str):
+        """Equipa un objeto de tu inventario por ID o usa ninguno."""
+        if self.equipment is None:
+            await ctx.send('El equipamiento no está disponible.')
+            return
+        key = objeto.casefold().strip()
+        if key not in ITEMS and key != 'ninguno':
+            await ctx.send('IDs disponibles: ' + ', '.join(ITEMS) + ', ninguno.')
+            return
+        item = None if key == 'ninguno' else key
+        try:
+            ok = await asyncio.to_thread(self.equipment.equip, signature_key(battle_scope(ctx), ctx.author.id), item)
+        except GearBusy as exc:
+            await ctx.send(str(exc))
+            return
+        except PyMongoError:
+            await ctx.send('No pude cambiar el equipo.')
+            return
+        if not ok:
+            await ctx.send('No tienes una copia con durabilidad disponible.')
+        else:
+            await ctx.send(f'Equipado: {ITEMS[item].name if item else "ninguno"}.')
+
+    @commands.hybrid_command()
+    @commands.guild_only()
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    async def duelo(self, ctx, rival: discord.Member):
+        """Desafío consentido con equipamiento y loot, sin disputa por la corona."""
+        if self.equipment is None:
+            await ctx.send('El equipamiento no está disponible.')
+            return
+        if rival.id == ctx.author.id or is_bot(rival) or is_bot(ctx.author):
+            await ctx.send('Elige otro jugador humano.')
+            return
+        scope = battle_scope(ctx)
+        keys = [(scope, member.id) for member in (ctx.author, rival)]
+        if any(key in self._pending_duels or key in self._fighters_busy for key in keys):
+            await ctx.send('Uno de los jugadores ya tiene un desafío o combate pendiente.')
+            return
+        self._pending_duels.update(keys)
+        view = DuelConsent(ctx.author.id, rival.id)
+        try:
+            invite = await ctx.send(
+                f'{rival.mention}, {display_text(ctx.author.display_name)} te desafía a un duelo con equipo. '
+                'Al aceptar se fijará tu equipo y podrá gastar un uso. No disputa la corona.',
+                view=view, allowed_mentions=discord.AllowedMentions(users=[rival], roles=False, everyone=False))
+            if await view.wait():
+                await invite.edit(content='El desafío expiró.', view=None)
+            if not view.accepted:
+                return
+            if ctx.guild.get_member(rival.id) is None or ctx.guild.get_member(ctx.author.id) is None:
+                await ctx.send('Los dos jugadores deben seguir en el servidor.')
+                return
+            semaphore = self.battle._max_concurrency
+            try:
+                await semaphore.acquire(ctx.message)
+            except commands.MaxConcurrencyReached:
+                await ctx.send('Ya hay un combate en este canal. Intenta otra vez.')
+                return
+            try:
+                fighters = [(m.display_name, m) for m in (ctx.author, rival)]
+                names = tuple(n for n, _ in fighters)
+                if names[0].casefold() == names[1].casefold():
+                    names = (ctx.author.name, rival.name)
+                await self._fight(ctx, fighters, names=names, challenger_id=ctx.author.id, consented=True)
+            finally:
+                await semaphore.release(ctx.message)
+        finally:
+            view.stop()
+            self._pending_duels.difference_update(keys)
 
     @commands.hybrid_command(aliases=['firma', 'signature', 'signaturemove'])
     async def personalizar(self, ctx):
@@ -513,7 +655,44 @@ class DeathBattle(commands.Cog):
 
         await self._fight(ctx, fighters, names=names, challenger_id=ctx.author.id)
 
-    async def _fight(self, ctx, fighters, *, names, challenger_id, original_winner=None):
+    async def _fight(self, ctx, fighters, *, names, challenger_id, original_winner=None, consented=False):
+        scope = battle_scope(ctx)
+        members = [m for _, m in fighters]
+        keys = {(scope, m.id) for m in members if m is not None and not is_bot(m)}
+        if keys & self._fighters_busy:
+            await ctx.send('Uno de los jugadores ya está peleando en este servidor.')
+            return
+        self._fighters_busy.update(keys)
+        reservation = None
+        try:
+            if consented:
+                ids = [m.id for m in members]
+                profile_keys = [signature_key(scope, i) for i in ids]
+                duel_id = ctx.message.id
+                gear = await asyncio.to_thread(self.equipment.reserve, profile_keys, duel_id)
+                # El loot exige cuentas que lleven al menos una semana en el servidor.
+                cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+                eligible = all(m.joined_at is not None and m.joined_at <= cutoff for m in members)
+                reservation = (profile_keys, ids, duel_id, gear, eligible)
+            await self._run_fight(ctx, fighters, names=names, challenger_id=challenger_id,
+                                  original_winner=original_winner, reservation=reservation)
+        except GearBusy as exc:
+            await ctx.send(str(exc))
+        except PyMongoError:
+            if not consented:
+                raise
+            logger.exception('No pude confirmar el duelo con equipamiento')
+            await ctx.send('No pude confirmar el duelo con equipo.')
+        finally:
+            try:
+                if reservation is not None:
+                    await asyncio.to_thread(self.equipment.release, reservation[0], reservation[2])
+            except PyMongoError:
+                logger.exception('No pude liberar la reserva de equipo; expirará automáticamente')
+            finally:
+                self._fighters_busy.difference_update(keys)
+
+    async def _run_fight(self, ctx, fighters, *, names, challenger_id, original_winner=None, reservation=None):
         """Ejecuta una pelea completa por turnos y registra el resultado.
 
         Sólo el combate original ofrece revancha. El comando se registra con
@@ -535,19 +714,29 @@ class DeathBattle(commands.Cog):
         board_labels = tuple(f"{label} · 🏅 {profiles[i]['battle_title']}"
                              if profiles.get(i, {}).get('battle_title') in HONORS else label
                              for i, label in enumerate(board_labels))
-        embed = scoreboard(board_labels, (MAX_HP, MAX_HP), '⚔️ Death Battle', '¡Los dos rivales entran a la arena!')
+        active = await self.consume_effects(profiles) if reservation is not None else {}
+        gear = {i: item for i, item in reservation[3].items() if item} if reservation and not active else {}
+        maximum = starting_hp(gear)
+        if gear:
+            board_labels = tuple(f'{label} · {ITEMS[gear[i]].name}' if i in gear else label
+                                 for i, label in enumerate(board_labels))
+        introduction = '¡Los dos rivales entran a la arena!'
+        if reservation and active:
+            introduction += ' El buff/nerfeo desactiva todo el equipo.'
+        embed = scoreboard(board_labels, maximum, '⚔️ Death Battle', introduction, maximum)
         with card:
             poster = discord.File(card, filename='deathbattle.png')
             message = await ctx.send(embed=embed, file=poster, allowed_mentions=discord.AllowedMentions.none())
         record_id = message.id if original_winner is not None else ctx.message.id
 
-        active = await self.consume_effects(profiles)
-        turns = battle_with_effects(active) if active else list(simulate_battle())
+        if reservation is None:
+            active = await self.consume_effects(profiles)
+        turns = battle_with_effects(active) if active else list(simulate_battle(gear=gear) if gear else simulate_battle())
         markers = {'buff': ' · ✨', 'nerf': ' · 🔻'}
         board_labels = tuple(label + markers.get(active.get(i), '')
                              for i, label in enumerate(board_labels))
         first_hit = set(classes)
-        log_lines = [f'{board_labels[0]} vs. {board_labels[1]} · PV iniciales: {MAX_HP} – {MAX_HP}']
+        log_lines = [f'{board_labels[0]} vs. {board_labels[1]} · PV iniciales: {maximum[0]} – {maximum[1]}']
         for number, turn in enumerate(turns, 1):
             await asyncio.sleep(2)
             attacker_class = classes.get(turn.attacker)
@@ -562,10 +751,10 @@ class DeathBattle(commands.Cog):
             if 0 in turn.hp or turn.defender_fled:
                 ending = 'huida' if turn.defender_fled else 'KO'
                 title = f'🏆 ¡Victoria de {labels[turn.attacker]} por {ending}!'
-                embed = scoreboard(board_labels, turn.hp, title, f'Turno {number} · {text}')
+                embed = scoreboard(board_labels, turn.hp, title, f'Turno {number} · {text}', maximum)
                 final_card = await asyncio.to_thread(render_battle_card, names, avatars, loser=1 - turn.attacker)
                 combat_log = '\n'.join([*log_lines, title])
-                if original_winner is None and any(m is not None and not is_bot(m) for m in members):
+                if reservation is None and original_winner is None and any(m is not None and not is_bot(m) for m in members):
                     view = RematchView(self, ctx, fighters, names, combat_log, turn.attacker)
                     view.message = message
                 else:
@@ -578,7 +767,8 @@ class DeathBattle(commands.Cog):
                                          record_id=record_id, names=names, challenger_id=challenger_id,
                                          winner_hp=turn.hp[turn.attacker],
                                          revenge=original_winner == 1 - turn.attacker,
-                                         turns=number, fled=turn.defender_fled, combat_log=combat_log)
+                                         turns=number, fled=turn.defender_fled, combat_log=combat_log,
+                                         reservation=reservation, gear=gear, winner_max_hp=maximum[turn.attacker])
                 if turn.defender_fled:
                     try:
                         await message.add_reaction(random.choice(('😆', '😂', '🤣', '😹', '🐔')))
@@ -594,10 +784,11 @@ class DeathBattle(commands.Cog):
                         except discord.HTTPException:
                             logger.warning('No pude añadir :%s: a la pelea %s', emoji_name, record_id)
                 return
-            await message.edit(embed=scoreboard(board_labels, turn.hp, f'⚔️ Turno {number}', text))
+            await message.edit(embed=scoreboard(board_labels, turn.hp, f'⚔️ Turno {number}', text, maximum))
 
     async def record_result(self, ctx, message, embed, fighters, winner, *,
-                            record_id, names, turns, fled, challenger_id, combat_log, winner_hp, revenge):
+                            record_id, names, turns, fled, challenger_id, combat_log, winner_hp, revenge,
+                            reservation=None, gear=None, winner_max_hp=MAX_HP):
         members = [member for _, member in fighters]
         eligible = (all(members) and not any(is_bot(m) for m in members)
                     and members[0].id != members[1].id
@@ -619,16 +810,27 @@ class DeathBattle(commands.Cog):
         if eligible:
             result['xp_day'] = result['finished_at'].strftime('%Y-%m-%d')
         reward = cv_news = title_news = None
+        gear_news = {}
+        if reservation:
+            result.update({'equipment': {participants[i]['key']: item for i, item in gear.items()},
+                           'equipment_version': BALANCE_VERSION, 'winner_max_hp': winner_max_hp,
+                           'consented': True})
         try:
             async with self._result_locks[result['scope']]:
-                outcome = await asyncio.to_thread(
-                    self.history.update_one, {'_id': record_id},
-                    {'$setOnInsert': result}, upsert=True)
-                if outcome.upserted_id is not None:
+                if reservation:
+                    inserted, gear_news = await asyncio.to_thread(
+                        self.equipment.finish, reservation[0], reservation[1], record_id, result,
+                        gear, reservation[4])
+                else:
+                    outcome = await asyncio.to_thread(
+                        self.history.update_one, {'_id': record_id},
+                        {'$setOnInsert': result}, upsert=True)
+                    inserted = outcome.upserted_id is not None
+                if inserted:
                     if eligible:
                         reward = await self.reward_text(ctx, result)
                     cv_news = await self.award_cv_drop(ctx, result, members[winner])
-                    if ctx.guild is not None:
+                    if ctx.guild is not None and reservation is None:
                         try:
                             title_news = await self.resolve_title(
                                 ctx.guild, members[winner], members[1 - winner],
@@ -650,7 +852,7 @@ class DeathBattle(commands.Cog):
             lines.append(f"⚔️ ¡Venganza de {display_text(result['winner']['name'])}!")
         if winner_hp == 1:
             lines.append('💓 ¡Victoria agónica con 1 PV!')
-        elif winner_hp == MAX_HP:
+        elif winner_hp == winner_max_hp:
             lines.append('💎 ¡Intocable! Victoria sin recibir daño.')
         if reward is not None:
             lines.append(reward)
@@ -658,6 +860,8 @@ class DeathBattle(commands.Cog):
             lines.append(cv_news)
         if title_news:
             lines.append(title_news)
+        for i, notices in gear_news.items():
+            lines.extend(f'{display_text(names[i])}: {notice}' for notice in notices)
         if len(lines) == 1:
             return
         embed.description = '\n'.join(lines)
@@ -727,6 +931,8 @@ class DeathBattle(commands.Cog):
         pipeline = xp_projection(result['scope'], result['winner']['key'])
         try:
             rows = await asyncio.to_thread(lambda: list(self.history.aggregate(pipeline)))
+            winner_id = int(result['winner']['key'].split(':')[1])
+            bonus = await self.equipment_xp(result['scope'], winner_id)
         except PyMongoError:
             logger.exception('Error al proyectar la XP de la pelea %s', ctx.message.id)
             return None  # El resultado quedó guardado, pero no se anuncia XP sin confirmarla.
@@ -736,7 +942,7 @@ class DeathBattle(commands.Cog):
         if count == 0:
             return None
         # Quita virtualmente esta victoria del grupo para calcular la XP anterior.
-        raw_after = projected_xp(rows)
+        raw_after = projected_xp(rows) + bonus
         raw_before = raw_after - (WIN_XP if 1 <= count <= DAILY_WINS else 0)
         before = progress(raw_before)  # progress ya satura en MAX_XP.
         after = progress(raw_after)
@@ -840,10 +1046,12 @@ class DeathBattle(commands.Cog):
             text = f'{display_text(name)} no tiene peleas registradas aquí.'
         await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
 
-    async def ranking_rows(self, scope, *, exclude=None):
+    async def ranking_rows(self, scope, *, exclude=None, official=False):
         match = {'scope': scope}
         if exclude is not None:
             match['_id'] = {'$ne': exclude}
+        if official:
+            match['consented'] = {'$ne': True}
         pipeline = [
             {'$match': match},
             {'$group': {'_id': '$winner.key',
@@ -904,8 +1112,8 @@ class DeathBattle(commands.Cog):
             member = guild.get_member(state['user_id'])
             if member is not None and not is_bot(member):
                 return member
-        if rows is None:
-            rows = await self.ranking_rows(f'guild:{guild.id}', exclude=exclude)
+        # El ranking general incluye duelos con equipo; la corona vacante no.
+        rows = await self.ranking_rows(f'guild:{guild.id}', exclude=exclude, official=True)
         for row in rows:
             if row['_id'].startswith('user:'):
                 member = guild.get_member(int(row['_id'][5:]))
@@ -1108,6 +1316,7 @@ class DeathBattle(commands.Cog):
 
 
 async def setup(bot):
-    cog = DeathBattle(bot.deathbattle_history, bot.deathbattle_signatures, bot.deathbattle_champions)
+    cog = DeathBattle(bot.deathbattle_history, bot.deathbattle_signatures, bot.deathbattle_champions,
+                      getattr(bot, "deathbattle_equipment", None))
     await bot.add_cog(cog)
     bot.add_view(cog.persistent_log)
