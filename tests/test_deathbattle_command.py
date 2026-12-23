@@ -954,7 +954,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         # La consulta del campeonato excluye por _id la pelea recién insertada.
         matches = [stage['$match'] for pipeline in self.history.aggregations
                    for stage in pipeline if '$match' in stage]
-        self.assertIn({'scope': 'guild:99', '_id': {'$ne': 505}}, matches)
+        self.assertIn({'scope': 'guild:99', '_id': {'$ne': 505}, 'consented': {'$ne': True}}, matches)
 
     async def test_retador_que_inicia_y_vence_al_campeon_lo_destrona(self):
         ernesto = fake_member(42, 'Ernesto')
@@ -1831,7 +1831,7 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('Aspirante', text)
         self.assertIn('xp_day', self.history.documents[1])
 
-    async def test_victorias_simultaneas_en_canales_distintos_comparten_cupo(self):
+    async def test_victorias_en_canales_distintos_comparten_cupo_y_bloqueo(self):
         rival = fake_member(123, 'Martina')
         contexts = [await self.context('y pelea <@123>', [rival], guild=self.guild())
                     for _ in range(4)]
@@ -1845,6 +1845,11 @@ class DeathBattleCommandTests(unittest.IsolatedAsyncioTestCase):
              patch('cogs.deathbattle.render_battle_card', side_effect=lambda *a, **kw: BytesIO(b'card')), \
              patch('cogs.deathbattle.asyncio.sleep', new_callable=AsyncMock):
             await asyncio.gather(*(ctx.command.invoke(ctx) for ctx in contexts))
+            denied = [ctx for ctx in contexts if not ctx.send.return_value.edit.await_args]
+            self.assertEqual(len(denied), 3)
+            for ctx in denied:
+                self.assertIn('ya está peleando', self.sent_text(ctx))
+                await ctx.command.callback(ctx.command.cog, ctx, p1='<@123>')
         outcomes = [str(ctx.send.return_value.edit.await_args.kwargs['embed'].to_dict())
                     for ctx in contexts]
         self.assertEqual(sum('+100 XP' in text for text in outcomes), 3)

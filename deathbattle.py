@@ -118,12 +118,16 @@ class Turn:
         base = None
         if self.event == "Nerfeo":
             return "🔻 " + self._text.format(a=a) + " (sin daño)"
+        if self.event == "Bong de Flip":
+            return "🌿 " + self._text.format(a=a) + " (sin daño)"
         if self.event == "Resbalón":
             attempt = f"{a} tropieza ante {d}"
             if exclusive and class_moves:
                 move = class_moves[secrets.randbelow(len(class_moves))]
                 attempt = f"{a} usa {move} contra {d}, pero tropieza"
             return ("¡Contraataque! " if counter else "") + f"🍌 ¡Resbalón! {attempt} (sin daño)"
+        if self.damage == 0 and "poder del manga" in self._text:
+            return self._text.format(a=a, d=d) + " (sin daño)"
         if exclusive and class_moves:
             move = class_moves[secrets.randbelow(len(class_moves))]
             if self.damage == 0:
@@ -156,7 +160,12 @@ def _pick(rng, seq):
     return seq[rng.randrange(len(seq))]
 
 
-def simulate_battle(rng=None, *, effects=None):
+def starting_hp(gear=None):
+    gear = gear or {}
+    return tuple(MAX_HP + (2 if gear.get(i) == 'wrx' else 0) for i in range(2))
+
+
+def simulate_battle(rng=None, *, effects=None, gear=None):
     """Simula una batalla alternando turnos hasta KO o huida.
 
     rng: generador con .randrange/.random (compatible con random.Random).
@@ -167,7 +176,12 @@ def simulate_battle(rng=None, *, effects=None):
     if rng is None:
         rng = random
     effects = effects or {}
-    hp = [MAX_HP, MAX_HP]
+    # Buffs y nerfeos excluyen el equipamiento para los dos rivales.
+    gear = {} if effects else (gear or {})
+    hp = list(starting_hp(gear))
+    gear_used = [False, False]
+    gear_hits = [0, 0]
+    armor = [2 if gear.get(i) == 'metal' else 0 for i in range(2)]
     dodged = [False, False]  # esquiva usada por luchador
     saved = [False, False]
     slipped = [False, False]
@@ -184,7 +198,15 @@ def simulate_battle(rng=None, *, effects=None):
             counterattack = False
             current = defender
             continue
-        evaded = not dodged[defender] and rng.random() < 0.15
+        weapon = gear.get(attacker)
+        defense = gear.get(defender)
+        if weapon == 'bong' and rng.random() < 0.16:
+            yield Turn(attacker, hp, 0, "{a} se queda pegado mirando el horizonte y olvida atacar",
+                       event="Bong de Flip")
+            counterattack = False
+            current = defender
+            continue
+        evaded = not dodged[defender] and rng.random() < (0.19 if defense == 'mangas' else 0.15)
         next_counterattack = evaded and rng.random() < 0.5
         saved_this_turn = False
         event = ""
@@ -194,6 +216,8 @@ def simulate_battle(rng=None, *, effects=None):
             dodged[defender] = True
             damage = 0
             text = _pick(rng, _DODGES)
+            if defense == 'mangas':
+                text = "{d} anticipa el ataque de {a} gracias al poder del manga"
             if next_counterattack:
                 text += _PREPARE_SUFFIX
         elif roll < 0.02 and not slipped[attacker]:
@@ -210,6 +234,32 @@ def simulate_battle(rng=None, *, effects=None):
             if 0.02 <= roll < 0.07:
                 raw += 6
                 event = "💥 ¡Golpe crítico! (+6 PV de daño)"
+            gear_hits[attacker] += 1
+            gear_event = ""
+            if weapon == 'bong':
+                raw += 4
+                gear_event = "🌿 Bong de Flip (+4 PV)"
+            elif weapon == 'bat' and gear_hits[attacker] == 3:
+                raw += 3
+                gear_event = "🏏 ¡Pausobatazo! (+3 PV)"
+            elif weapon == 'gloves' and not gear_used[attacker] and 0.02 <= roll < 0.07:
+                raw += 7
+                gear_used[attacker] = True
+                gear_event = "🥊 ¡Invezzil Special! (+7 PV extra)"
+            elif weapon == 'wrench' and counterattack and not gear_used[attacker]:
+                raw += 8
+                gear_used[attacker] = True
+                gear_event = "🔧 Le ajusta las tuercas al rival (+8 PV)"
+            defense_event = ""
+            if defense == 'protector' and raw >= 25 and not gear_used[defender]:
+                raw -= 4
+                gear_used[defender] = True
+                defense_event = "🛡️ El protector salvó las joyas familiares (-4 PV)"
+            elif defense == 'metal' and armor[defender]:
+                reduction = min(2, raw - 1)
+                raw -= reduction
+                armor[defender] -= 1
+                defense_event = f"⚙️ La armadura aguanta el impacto (-{reduction} PV)"
             remaining = hp[defender] - raw
             if not saved[defender] and 0.07 <= roll < 0.12:
                 if remaining <= 0 and hp[defender] > 1:
@@ -227,6 +277,7 @@ def simulate_battle(rng=None, *, effects=None):
                 extra = min(remaining, rng.randrange(1, 3))
                 raw += extra
                 event = " · ".join(filter(None, (event, f"✨ Golpe extra (+{extra} PV incluidos)")))
+            event = " · ".join(filter(None, (event, gear_event, defense_event)))
             damage = min(raw, hp[defender])
             hp[defender] -= damage
         if counterattack:

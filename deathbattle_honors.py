@@ -21,7 +21,7 @@ HONORS = {
 def unlocked(history, scope, key):
     """Recorre sólo los datos necesarios, de la pelea más antigua a la reciente."""
     query = {"scope": scope, "$or": [{"winner.key": key}, {"loser.key": key}]}
-    fields = {"winner.key": 1, "loser.key": 1, "final": 1, "winner_hp": 1, "revenge": 1}
+    fields = {"winner.key": 1, "loser.key": 1, "final": 1, "winner_hp": 1, "winner_max_hp": 1, "revenge": 1}
     earned = set()
     games = Counter()
     streaks = Counter()
@@ -47,7 +47,7 @@ def unlocked(history, scope, key):
             earned.add("Pacifista")
         if row.get("winner_hp") == 1:
             earned.add("Inmortal de milagro")
-        if row.get("winner_hp") == MAX_HP:
+        if row.get("winner_hp") == row.get("winner_max_hp", MAX_HP):
             earned.add("Intocable")
         if row.get("revenge"):
             earned.add("Venganza")

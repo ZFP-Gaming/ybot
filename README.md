@@ -139,3 +139,34 @@ El resultado aparece en **GitHub → Actions → Deployment Workflow**. `/var/li
 La clave dedicada de Actions (`YBOT_DEPLOY_KEY`) solo puede invocar `/usr/local/sbin/ybot-deploy`. El script se instala por separado desde `deploy/deploy-master.sh`: un push no reemplaza esa copia de confianza. El host, puerto y clave pública SSH verificada se configuran como variables `YBOT_DEPLOY_HOST`, `YBOT_DEPLOY_PORT` y `YBOT_KNOWN_HOSTS`. Nunca uses la clave SSH personal para el workflow.
 
 Para activar cambios al rollback, instala la copia revisada desde una sesión administrativa del VPS: `sudo install -o root -g root -m 0755 deploy/deploy-master.sh /usr/local/sbin/ybot-deploy`.
+
+### Equipamiento de Death Battle
+
+En servidores, usa `y equipo` o `/equipo` para consultar el catálogo, tus copias,
+durabilidad y colección (también permite inspeccionar a otro miembro).
+`y equipar mangas` o `/equipar mangas` selecciona un único objeto;
+`equipar ninguno` lo quita. Se reciben cuatro copias iniciales, una de
+cada objeto: mangas, bat, protector y guantes. Los objetos agotados
+permanecen desbloqueados en la colección; no se reparan ni transfieren.
+
+`y duelo @rival` o `/duelo` solicita aceptación al rival durante 60 segundos.
+Solo este modo activa el equipo, consume un uso por combate completado y
+permite loot. `pelea` conserva sus reglas y disputa de la corona; el duelo
+consentido se registra en el historial y da XP habitual, pero no cambia el
+campeonato y no tiene revancha automática. Buffs y nerfeos excluyen el
+equipo de ambos jugadores, sin gastar durabilidad. Se bloquean combates
+simultáneos de un participante en el mismo servidor.
+
+Cada jugador con al menos siete días en el servidor tiene hasta tres
+oportunidades de loot en una ventana móvil de 24 horas, máximo una por rival.
+Ambos deben cumplir la antigüedad. Cada oportunidad, gane o pierda, tiene
+25% de probabilidad de encontrar una copia aleatoria del catálogo (máximo
+cinco copias por objeto). El Tiburón de peluche añade 1–5 XP en una
+oportunidad elegible, al ganador o perdedor. El catálogo y los efectos
+se definen en `deathbattle_equipment.py` y `deathbattle.py`.
+
+El inventario se guarda por servidor y cuenta en `bot.deathbattle_equipment`.
+Los duelos usan transacciones de MongoDB (Atlas o replica set con soporte
+de transacciones) para registrar el historial, gastar durabilidad y acreditar
+loot/XP una sola vez. Los resultados incluyen la versión del balance y
+el equipo activo. No se necesita migrar los perfiles existentes.
